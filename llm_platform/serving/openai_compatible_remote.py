@@ -110,6 +110,8 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
         if response.status_code >= 500 or response.status_code in {408, 429}:
             raise BackendError(f"{self.backend_name} backend returned HTTP {response.status_code}.")
         if not response.is_success:
+            if request.input_modalities - {"text"}:
+                raise ValidationError(f"Backend rejected the media request (HTTP {response.status_code}).")
             error_msg = response.text
             try:
                 error_body = response.json()

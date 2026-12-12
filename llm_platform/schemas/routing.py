@@ -15,6 +15,8 @@ class RouteRequest(BaseModel):
     capability: Capability | str
     labels: dict[str, str] = Field(default_factory=dict)
     preferred_model_id: str | None = None
+    input_modalities: frozenset[str] = frozenset({"text"})
+    output_modality: str = "text"
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -9,6 +9,7 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -51,6 +52,16 @@ async def lifespan(app: FastAPI):
 
 def create_app(platform_application: PlatformApplication) -> FastAPI:
     app = FastAPI(title="Foundation AI Platform", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_payload(_request: Request, error: RequestValidationError) -> JSONResponse:
+        detail = [
+            {key: item[key] for key in ("type", "loc", "msg")}
+            if "messages" not in item["loc"]
+            else {"type": item["type"], "loc": item["loc"], "msg": "Invalid message or attachment."}
+            for item in error.errors()
+        ]
+        return JSONResponse({"detail": detail}, status_code=422)
 
     allowed_origins = platform_application.config.gateway.cors_allowed_origins
     if allowed_origins:

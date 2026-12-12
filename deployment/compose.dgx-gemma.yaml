@@ -18,6 +18,8 @@ services:
       LLM_PLATFORM__SERVING__VLLM__API_KEY: ${VLLM_API_KEY:?Set VLLM_API_KEY}
       GEMMA_MODEL_ID: ${GEMMA_MODEL_ID:-google/gemma-4-E2B-it}
       GEMMA_MODEL_REVISION: ${GEMMA_MODEL_REVISION:-4adf15748de9e1a0097b6274cee9c15836c41c37}
+      DGX_IMAGE_LIMIT: ${DGX_IMAGE_LIMIT:-1}
+      DGX_AUDIO_LIMIT: ${DGX_AUDIO_LIMIT:-1}
     volumes:
       - registry:/app/data
       - ./register_dgx_gemma.py:/app/register_dgx_gemma.py:ro
@@ -36,7 +38,12 @@ services:
       retries: 3
 
   vllm:
-    image: ${DGX_VLLM_IMAGE:-vllm/vllm-openai:gemma4-cu130}
+    image: foundation-gemma-e2b-vllm:multimodal
+    build:
+      context: .
+      dockerfile: Dockerfile.dgx-vllm
+      args:
+        DGX_VLLM_IMAGE: ${DGX_VLLM_IMAGE:-vllm/vllm-openai:gemma4-cu130}
     restart: unless-stopped
     shm_size: 4gb
     devices:
@@ -66,7 +73,7 @@ services:
       - --gpu-memory-utilization
       - '${DGX_GPU_MEMORY_UTILIZATION:-0.20}'
       - --limit-mm-per-prompt
-      - '{"image": 0, "audio": 0}'
+      - '{"image": ${DGX_IMAGE_LIMIT:-1}, "audio": ${DGX_AUDIO_LIMIT:-1}, "video": 0}'
     healthcheck:
       test: [CMD, curl, -fsS, 'http://127.0.0.1:8000/health']
       interval: 10s

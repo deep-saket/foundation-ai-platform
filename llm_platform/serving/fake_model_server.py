@@ -20,6 +20,8 @@ from llm_platform.schemas.registry import (
 class FakeModelServer(IModelServer):
     """Non-GPU serving stub used until real engine adapters are implemented."""
 
+    chat_input_modalities = frozenset({"text", "image", "audio"})
+
     def deploy(self, model: ModelRecord, request: DeploymentCreateRequest) -> DeploymentRecord:
         """Create a synthetic deployment record.
 

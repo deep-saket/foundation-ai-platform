@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from llm_platform.interfaces.router import IRouter
 from llm_platform.schemas.enums import DeploymentStatus, LifecycleState, ModelStatus
+from llm_platform.schemas.modalities import deployment_modalities
 from llm_platform.schemas.registry import DeploymentRecord, LifecycleRecord, ModelRecord
 from llm_platform.schemas.routing import RouteDecision, RouteRequest
 from llm_platform.utils.errors import RoutingError
@@ -54,6 +55,7 @@ class CapabilityRouter(IRouter):
         lifecycle_records: list[LifecycleRecord],
     ) -> RouteDecision:
         lifecycle_by_deployment = {r.deployment_id: r for r in lifecycle_records}
+        requires_media = bool(request.input_modalities - {"text"})
 
         # Build a map of model_id -> list[deployment] (multiple containers possible)
         deployments_by_model: dict[str, list[DeploymentRecord]] = {}
@@ -86,10 +88,15 @@ class CapabilityRouter(IRouter):
         for model in capable_models:
             model_deployments = deployments_by_model.get(model.id, [])
             if not model_deployments:
-                sitting_on_disk.append((model, None))
+                if not requires_media and request.output_modality == "text":
+                    sitting_on_disk.append((model, None))
                 continue
 
             for dep in model_deployments:
+                if not deployment_modalities(dep.metadata).supports(request.input_modalities, request.output_modality):
+                    continue
+                if requires_media and dep.status != DeploymentStatus.READY:
+                    continue
                 lifecycle = lifecycle_by_deployment.get(dep.deployment_id)
                 if lifecycle and lifecycle.state == LifecycleState.FAILED:
                     continue
@@ -217,5 +224,6 @@ class CapabilityRouter(IRouter):
             )
 
         raise RoutingError(
-            f"No eligible deployment found for capability: {request.capability}"
+            f"No eligible deployment for capability {request.capability} "
+            f"with inputs {', '.join(sorted(request.input_modalities))} and {request.output_modality} output."
         )

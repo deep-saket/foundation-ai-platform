@@ -13,6 +13,7 @@ from llm_platform.bootstrap import PlatformApplication
 from llm_platform.gateway.dependencies import get_application
 from llm_platform.gateway.routes import _translate_error
 from llm_platform.schemas.gateway import ChatCompletionRequest
+from llm_platform.schemas.modalities import deployment_modalities
 from llm_platform.utils.errors import BackendError, PlatformError
 
 router = APIRouter(prefix="/v1/console")
@@ -39,6 +40,7 @@ def overview(app: Application, limit: Annotated[int, Query(ge=1, le=200)] = 100)
             "lifecycle": lifecycle.state if lifecycle else None,
             "in_flight": app.chat_service.active_requests(deployment.deployment_id),
             "placement": deployment.metadata.get("placement"),
+            "modalities": deployment_modalities(deployment.metadata).model_dump(mode="json"),
         })
     events = app.telemetry_provider.recent_events(limit)
     return {
@@ -46,7 +48,9 @@ def overview(app: Application, limit: Annotated[int, Query(ge=1, le=200)] = 100)
         "deployments": deployments,
         "events": [{
             **event.model_dump(mode="json", exclude={"metadata"}),
-            **{key: event.metadata.get(key) for key in ("capability", "reason", "cold_start", "escalated_from")},
+            **{key: event.metadata.get(key) for key in (
+                "capability", "reason", "cold_start", "escalated_from", "input_modalities"
+            )},
         } for event in reversed(events)],
     }
 
@@ -58,6 +62,12 @@ async def run_console(payload: ConsoleRun, app: Application) -> dict:
         raise HTTPException(422, "Choose two distinct ready deployments.")
     if payload.request.metadata:
         raise HTTPException(422, "Console requests accept chat messages and generation settings only.")
+    try:
+        app.chat_service.validate_chat_target(payload.primary_id, payload.request)
+        if payload.mode != "single" and payload.secondary_id:
+            app.chat_service.validate_chat_target(payload.secondary_id, payload.request)
+    except PlatformError as error:
+        raise _translate_error(error) from error
 
     async def attempt(deployment_id: str, escalated_from: str | None = None) -> dict:
         request = payload.request.model_copy(update={"request_id": str(uuid4()), "model": None})

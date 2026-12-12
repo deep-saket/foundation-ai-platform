@@ -11,7 +11,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from llm_platform.schemas.modalities import deployment_modalities
 
 from llm_platform.schemas.enums import (
     Capability,
@@ -100,3 +102,8 @@ class DeploymentCreateRequest(BaseModel):
     placement: str | None = None
     fallback_placements: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_modalities(self) -> DeploymentCreateRequest:
+        deployment_modalities(self.metadata)
+        return self

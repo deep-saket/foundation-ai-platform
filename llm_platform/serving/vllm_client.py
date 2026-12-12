@@ -12,6 +12,7 @@ class VLLMModelServer(OpenAICompatibleRemoteModelServer):
     """Remote client for vLLM's OpenAI-compatible server."""
 
     backend_name = "vllm-openai"
+    chat_input_modalities = frozenset({"text", "image", "audio"})
 
     def __init__(self, config: OpenAICompatibleBackendConfig) -> None:
         super().__init__(config)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from llm_platform.schemas.enums import Capability
+from llm_platform.schemas.modalities import PART_MODALITIES, ChatContentPart
 from llm_platform.schemas.registry import (
     DeploymentCreateRequest,
     DeploymentRecord,
@@ -22,7 +23,7 @@ class ChatMessage(BaseModel):
     """Single chat message in OpenAI-compatible shape."""
 
     role: str
-    content: str
+    content: str | Annotated[list[ChatContentPart], Field(min_length=1)]
 
 
 class ChatCompletionRequest(BaseModel):
@@ -38,6 +39,33 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1)
     stream: Literal[False] = False
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def input_modalities(self) -> frozenset[str]:
+        """Return the modalities used across the whole conversation."""
+        return frozenset(
+            modality
+            for message in self.messages
+            for modality in (
+                ["text"] if isinstance(message.content, str)
+                else [PART_MODALITIES[part.type] for part in message.content]
+            )
+        )
+
+    @model_validator(mode="after")
+    def limit_attachments(self) -> ChatCompletionRequest:
+        """Bound media processing across a request, including earlier turns."""
+        count = sum(
+            part.type != "text"
+            for message in self.messages
+            if isinstance(message.content, list)
+            for part in message.content
+        )
+        if count > 1:
+            raise ValueError("Send at most one image or audio attachment per conversation request.")
+        if count and self.metadata.get("backend_payload"):
+            raise ValueError("Backend payload overrides are unavailable for media requests.")
+        return self
 
 
 class ChatCompletionResponse(BaseModel):

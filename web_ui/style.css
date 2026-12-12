@@ -61,6 +61,16 @@ td:first-child { min-width: 182px; }
 .message.user { background: #303030; margin-left: 10%; }
 .composer, .inspector, .lab-form { padding: 16px; }
 .composer textarea, .lab-form textarea { display: block; width: 100%; resize: vertical; }
+.composer .attachment { margin-top: 12px; }
+.attachment input { width: 100%; }
+.voice-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; color: var(--muted); font-size: 12px; }
+.composer .voice-controls { margin-top: 8px; }
+.voice-controls button[aria-pressed="true"] { background: var(--text); color: var(--base); }
+.read-aloud { display: block; margin-top: 8px; }
+.attachment-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.attachment-preview:not(:empty) { margin-top: 8px; }
+.attachment-preview img { width: auto; max-width: min(100%, 220px); max-height: 140px; object-fit: contain; border-radius: 4px; }
+.attachment-preview audio { max-width: 100%; height: 33px; }
 .composer .actions, .lab-form > .actions { margin-top: 9px; justify-content: space-between; }
 label { color: var(--muted); font-size: 11px; display: grid; gap: 5px; }
 .inspector, .lab-form { display: grid; gap: 12px; }

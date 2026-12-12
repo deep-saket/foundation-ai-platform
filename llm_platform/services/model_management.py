@@ -13,6 +13,8 @@ from llm_platform.interfaces.lifecycle import ILifecycleManager
 from llm_platform.interfaces.model_server import IModelServer
 from llm_platform.interfaces.registry import IRegistry
 from llm_platform.schemas.enums import DeploymentStatus, ModelStatus
+from llm_platform.schemas.modalities import deployment_modalities
+from llm_platform.utils.errors import ValidationError
 from llm_platform.schemas.registry import (
     DeploymentCreateRequest,
     DeploymentRecord,
@@ -70,6 +72,9 @@ class ModelManagementService:
         """
         model = self._registry.get_model(request.model_id)
         self._compatibility_checker.validate_deployment(model, request)
+        profile = deployment_modalities(request.metadata)
+        if not all(inputs <= self._model_server.chat_input_modalities for inputs in profile.inputs):
+            raise ValidationError("The configured serving adapter does not support the declared chat inputs.")
         deployment = self._model_server.deploy(model, request)
         deployment = deployment.model_copy(update={"status": DeploymentStatus.READY})
         self._registry.update_deployment(deployment)

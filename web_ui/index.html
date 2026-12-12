@@ -38,7 +38,7 @@
             <select id="state-filter"><option value="all">All states</option><option value="ready">Ready</option><option value="pending">Pending</option><option value="unloaded">Unloaded</option><option value="failed">Failed</option><option value="registered">Registered only</option></select>
           </div>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Model / deployment</th><th>State</th><th>Capabilities</th><th>In flight</th><th>Action</th></tr></thead><tbody id="inventory"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Model / deployment</th><th>State</th><th>Capabilities</th><th>Inputs / outputs</th><th>In flight</th><th>Action</th></tr></thead><tbody id="inventory"></tbody></table></div>
       </div>
     </section>
 
@@ -50,7 +50,10 @@
           <div id="conversation" class="conversation" aria-live="polite"></div>
           <form id="chat-form" class="composer">
             <label for="chat-prompt" class="sr-only">Message</label>
-            <textarea id="chat-prompt" placeholder="Write a message..." rows="3" required></textarea>
+            <textarea id="chat-prompt" placeholder="Write a message or record a voice prompt..." rows="3"></textarea>
+            <label class="attachment">Attach an image or audio clip<input type="file" id="chat-attachment" disabled></label>
+            <div class="voice-controls"><button type="button" id="chat-record" disabled>Record voice</button><span id="chat-voice-status" role="status"></span></div>
+            <div id="chat-preview" class="attachment-preview" aria-live="polite"></div>
             <div class="actions"><button type="button" id="sample">Use sample prompt</button><button class="primary" id="send" type="submit">Send message</button></div>
           </form>
         </div>
@@ -77,7 +80,10 @@
             <label>Capability<select id="lab-capability"></select></label>
             <label>Run mode<select id="lab-mode"><option value="single">Primary only</option><option value="compare">Compare both</option><option value="on_error">Escalate on backend error</option></select></label>
           </div>
-          <label>Prompt<textarea id="lab-prompt" rows="2" required placeholder="Ask both models the same question..."></textarea></label>
+          <label>Prompt<textarea id="lab-prompt" rows="2" placeholder="Write a prompt or record one..."></textarea></label>
+          <label class="attachment">Attach an image or audio clip<input type="file" id="lab-attachment" disabled></label>
+          <div class="voice-controls"><button type="button" id="lab-record" disabled>Record voice</button><span id="lab-voice-status" role="status"></span></div>
+          <div id="lab-preview" class="attachment-preview" aria-live="polite"></div>
           <div class="actions"><span id="lab-hint"></span><button id="run-lab" type="submit" class="primary">Run experiment</button></div>
         </form>
         <div id="lab-results" class="lab-results" aria-live="polite"></div>
@@ -90,7 +96,7 @@
         </div>
         <div id="event-stats" class="analysis-stats"></div>
         <div id="latency-chart" class="latency-chart" aria-label="Recent request latency chart"></div>
-        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Model</th><th>Capability</th><th>Routing decision</th><th>Latency</th></tr></thead><tbody id="events"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Model</th><th>Capability / inputs</th><th>Routing decision</th><th>Latency</th></tr></thead><tbody id="events"></tbody></table></div>
       </div>
     </section>
   </main>

@@ -1,0 +1,4 @@
+ARG DGX_VLLM_IMAGE=vllm/vllm-openai:gemma4-cu130
+FROM ${DGX_VLLM_IMAGE}
+
+RUN python3 -m pip install --no-cache-dir 'librosa==0.11.0' 'soundfile==0.13.1'

@@ -26,6 +26,8 @@ class IModelServer(ABC):
     `ModelRecord`, `DeploymentRecord`, and request schemas.
     """
 
+    chat_input_modalities = frozenset({"text"})
+
     @abstractmethod
     def deploy(self, model: ModelRecord, request: DeploymentCreateRequest) -> DeploymentRecord:
         """Deploy a model and return deployment metadata.

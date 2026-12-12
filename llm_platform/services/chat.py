@@ -23,6 +23,7 @@ from llm_platform.interfaces.router import IRouter
 from llm_platform.interfaces.telemetry import ITelemetryProvider
 from llm_platform.schemas.gateway import ChatCompletionRequest, ChatCompletionResponse
 from llm_platform.schemas.enums import DeploymentStatus, LifecycleState, ModelStatus
+from llm_platform.schemas.modalities import deployment_modalities
 from llm_platform.schemas.routing import RouteDecision, RouteRequest
 from llm_platform.schemas.telemetry import TelemetryEvent
 from llm_platform.utils.errors import NotFoundError, ValidationError
@@ -102,6 +103,7 @@ class ChatService:
             route = self._router.route(
                 RouteRequest(
                     capability=request.capability,
+                    input_modalities=request.input_modalities,
                     preferred_model_id=model_record.id if model_record else None,
                     metadata=request.metadata,
                 ),
@@ -144,7 +146,7 @@ class ChatService:
                     route.endpoint = deployment.endpoint
                 elif deployment and deployment.status == DeploymentStatus.FAILED:
                     logger.warning(f"Deployment for {model.name} is FAILED. Falling back to a busy deployment.")
-                    deployment = self._find_fallback_deployment(request.capability)
+                    deployment = self._find_fallback_deployment(request)
                     if deployment is None:
                         from llm_platform.utils.errors import RoutingError
                         raise RoutingError(f"No running deployment available for capability: {request.capability}")
@@ -171,7 +173,7 @@ class ChatService:
                             deployment.status = DeploymentStatus.FAILED
                             self._registry.update_deployment(deployment)
                         # Fall back: queue at any already-running READY deployment.
-                        deployment = self._find_fallback_deployment(request.capability)
+                        deployment = self._find_fallback_deployment(request)
                         if deployment is None:
                             from llm_platform.utils.errors import RoutingError
                             raise RoutingError(
@@ -205,6 +207,20 @@ class ChatService:
     ) -> ChatCompletionResponse:
         """Test a specific ready deployment without invoking scheduling or cold start."""
         started = perf_counter()
+        deployment, model = self.validate_chat_target(deployment_id, request)
+        route = RouteDecision(
+            model_id=model.id,
+            deployment_id=deployment_id,
+            endpoint=deployment.endpoint,
+            capability=request.capability,
+            reason="Console escalation" if escalated_from else "Console deployment test",
+        )
+        return await self._generate(request, deployment, model, route, started, escalated_from=escalated_from)
+
+    def validate_chat_target(
+        self, deployment_id: str, request: ChatCompletionRequest
+    ) -> tuple[DeploymentRecord, ModelRecord]:
+        """Check readiness, task and input support for an exact deployment."""
         deployment = self._registry.get_deployment(deployment_id)
         model = self._registry.get_model(deployment.model_id)
         lifecycle = self._registry.get_lifecycle(deployment_id)
@@ -216,14 +232,15 @@ class ChatService:
             raise ValidationError("The selected deployment is no longer ready.")
         if request.capability not in model.capabilities:
             raise ValidationError("The selected model does not support this capability.")
-        route = RouteDecision(
-            model_id=model.id,
-            deployment_id=deployment_id,
-            endpoint=deployment.endpoint,
-            capability=request.capability,
-            reason="Console escalation" if escalated_from else "Console deployment test",
-        )
-        return await self._generate(request, deployment, model, route, started, escalated_from=escalated_from)
+        self._validate_chat_modalities(request, deployment)
+        return deployment, model
+
+    def _validate_chat_modalities(self, request: ChatCompletionRequest, deployment: DeploymentRecord) -> None:
+        if not (
+            request.input_modalities <= self._model_server.chat_input_modalities
+            and deployment_modalities(deployment.metadata).supports(request.input_modalities, "text")
+        ):
+            raise ValidationError("The selected deployment cannot produce text for this input combination.")
 
     async def _generate(
         self,
@@ -235,6 +252,7 @@ class ChatService:
         *,
         escalated_from: str | None = None,
     ) -> ChatCompletionResponse:
+        self._validate_chat_modalities(request, deployment)
         # ── Lifecycle Touch ──────────────────────────────────────────
         lifecycle = self._registry.get_lifecycle(route.deployment_id)
         if lifecycle:
@@ -265,6 +283,7 @@ class ChatService:
                 error=type(error).__name__,
                 timestamp=datetime.now(UTC),
                 metadata={"capability": str(request.capability), "reason": route.reason,
+                          "input_modalities": sorted(request.input_modalities),
                           "escalated_from": escalated_from},
             ))
             raise
@@ -305,6 +324,7 @@ class ChatService:
                 timestamp=datetime.now(UTC),
                 metadata={
                     "capability": str(request.capability),
+                    "input_modalities": sorted(request.input_modalities),
                     "reason": route.reason,
                     "escalated_from": escalated_from,
                     "inference_time_ms": inference_time_ms,
@@ -322,7 +342,7 @@ class ChatService:
             message=message,
         )
 
-    def _find_fallback_deployment(self, capability: str) -> DeploymentRecord | None:
+    def _find_fallback_deployment(self, request: ChatCompletionRequest) -> DeploymentRecord | None:
         """Return any READY deployment whose model supports the given capability.
 
         Used when a cold start fails or the GPU is full: instead of erroring,
@@ -340,7 +360,11 @@ class ChatService:
             if dep.status != DeploymentStatus.READY:
                 continue
             model = models.get(dep.model_id)
-            if model and capability in [str(c) for c in model.capabilities]:
+            if model is not None:
+                try:
+                    self.validate_chat_target(dep.deployment_id, request)
+                except ValidationError:
+                    continue
                 active = 0
                 if self._concurrency_tracker:
                     active = self._concurrency_tracker.get_active_requests(dep.deployment_id)
