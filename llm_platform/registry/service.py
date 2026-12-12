@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from llm_platform.interfaces.registry import IRegistry
-from llm_platform.interfaces.repositories import IDeploymentRepository, ILifecycleRepository, IModelRepository
+from llm_platform.interfaces.repositories import (
+    IDeploymentRepository,
+    ILifecycleRepository,
+    IModelRepository,
+)
 from llm_platform.schemas.registry import (
     DeploymentCreateRequest,
     DeploymentRecord,

@@ -16,6 +16,10 @@ class NoOpTelemetryProvider(ITelemetryProvider):
     def snapshot(self) -> MetricsSnapshot:
         return MetricsSnapshot()
 
+    def recent_events(self, limit: int) -> list[TelemetryEvent]:
+        del limit
+        return []
+
 
 class MemoryTelemetryProvider(ITelemetryProvider):
     """In-memory telemetry sink used for tests and local development."""
@@ -29,6 +33,11 @@ class MemoryTelemetryProvider(ITelemetryProvider):
     def snapshot(self) -> MetricsSnapshot:
         return self._repository.snapshot()
 
+    def recent_events(self, limit: int) -> list[TelemetryEvent]:
+        if limit <= 0:
+            return []
+        return self._repository.list()[-limit:]
+
 
 class RepositoryTelemetryProvider(ITelemetryProvider):
     """Telemetry provider backed by a repository implementation."""
@@ -41,3 +50,8 @@ class RepositoryTelemetryProvider(ITelemetryProvider):
 
     def snapshot(self) -> MetricsSnapshot:
         return self._repository.snapshot()
+
+    def recent_events(self, limit: int) -> list[TelemetryEvent]:
+        if limit <= 0:
+            return []
+        return self._repository.list()[-limit:]

@@ -7,18 +7,23 @@ agnostic so they can be reused by HTTP handlers, scripts, and background jobs.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from llm_platform.schemas.enums import Capability, DeploymentStatus, LifecycleState, ModelStatus
+from llm_platform.schemas.enums import (
+    Capability,
+    DeploymentStatus,
+    LifecycleState,
+    ModelStatus,
+)
 
 
 def utcnow() -> datetime:
     """Return a timezone-aware UTC timestamp."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ModelRecord(BaseModel):

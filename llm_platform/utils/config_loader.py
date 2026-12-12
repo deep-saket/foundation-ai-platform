@@ -10,7 +10,6 @@ from typing import Any, TypeVar
 import yaml
 from pydantic import BaseModel
 
-
 T = TypeVar("T", bound=BaseModel)
 
 

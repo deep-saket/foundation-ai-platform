@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from llm_platform.schemas.enums import Capability
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord, ModelRegistrationRequest
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+    ModelRegistrationRequest,
+)
 from llm_platform.schemas.routing import RouteDecision
 from llm_platform.schemas.validation import ValidationReport
 
@@ -23,16 +28,16 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     """Unified chat completion request used by the gateway and services."""
 
+    model_config = ConfigDict(extra="forbid")
+
     request_id: str = Field(default_factory=lambda: str(uuid4()))
     capability: Capability | str = Capability.CHAT
     model: str | None = None
-    messages: list[ChatMessage]
-    temperature: float | None = None
-    max_tokens: int | None = None
-    stream: bool = False
+    messages: list[ChatMessage] = Field(min_length=1)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1)
+    stream: Literal[False] = False
     metadata: dict[str, Any] = Field(default_factory=dict)
-    password: str | None = None
-    huggingface_id: str | None = None
 
 
 class ChatCompletionResponse(BaseModel):

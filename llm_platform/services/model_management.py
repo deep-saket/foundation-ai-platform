@@ -13,7 +13,12 @@ from llm_platform.interfaces.lifecycle import ILifecycleManager
 from llm_platform.interfaces.model_server import IModelServer
 from llm_platform.interfaces.registry import IRegistry
 from llm_platform.schemas.enums import DeploymentStatus, ModelStatus
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord, ModelRegistrationRequest
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+    ModelRegistrationRequest,
+)
 
 
 class ModelManagementService:

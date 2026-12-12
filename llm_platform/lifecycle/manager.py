@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from llm_platform.interfaces.lifecycle import ILifecycleManager
 from llm_platform.schemas.enums import LifecycleState
@@ -24,7 +24,7 @@ class SimpleLifecycleManager(ILifecycleManager):
             update={
                 "state": LifecycleState.HOT,
                 "idle_duration_seconds": 0,
-                "last_transition": datetime.now(timezone.utc),
+                "last_transition": datetime.now(UTC),
             }
         )
 
@@ -41,4 +41,4 @@ class SimpleLifecycleManager(ILifecycleManager):
         if next_state == record.state:
             return record
 
-        return record.model_copy(update={"state": next_state, "last_transition": datetime.now(timezone.utc)})
+        return record.model_copy(update={"state": next_state, "last_transition": datetime.now(UTC)})

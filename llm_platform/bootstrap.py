@@ -7,7 +7,12 @@ wiring remains understandable as the repository grows.
 
 from __future__ import annotations
 
+import json
+import logging
+import math
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,16 +43,25 @@ from llm_platform.plugins.qwen import QwenPlugin
 from llm_platform.registry.service import RegistryService
 from llm_platform.routing.router import CapabilityRouter
 from llm_platform.schemas.config import PlatformConfig
+from llm_platform.schemas.enums import DeploymentStatus, ModelStatus
+from llm_platform.schemas.registry import DeploymentRecord, ModelRecord
 from llm_platform.services.chat import ChatService
+from llm_platform.services.concurrency import ConcurrencyTracker
 from llm_platform.services.gpu_tracker import GPUResourceTracker
 from llm_platform.services.health import HealthService
 from llm_platform.services.model_management import ModelManagementService
 from llm_platform.serving.factory import build_model_server
-from llm_platform.telemetry.providers import MemoryTelemetryProvider, NoOpTelemetryProvider, RepositoryTelemetryProvider
+from llm_platform.telemetry.providers import (
+    MemoryTelemetryProvider,
+    NoOpTelemetryProvider,
+    RepositoryTelemetryProvider,
+)
 from llm_platform.utils.config_loader import ConfigLoader
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+
+logger = logging.getLogger(__name__)
 
 
 def _read_model_vram_from_cache(model_dir: Path) -> int:
@@ -65,9 +79,6 @@ def _read_model_vram_from_cache(model_dir: Path) -> int:
     Adds 20 % overhead on top of raw weight size to account for KV cache,
     activations, and CUDA context, then rounds up to the nearest GB.
     """
-    import json
-    import math
-
     # ── 1. Locate the active snapshot directory ───────────────────────
     snapshot_dir = None
     refs_main = model_dir / "refs" / "main"
@@ -108,7 +119,7 @@ def _read_model_vram_from_cache(model_dir: Path) -> int:
             with open(index_file, encoding="utf-8") as f:
                 idx = json.load(f)
             total_bytes = int(idx.get("metadata", {}).get("total_size", 0))
-        except Exception:
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
             total_bytes = 0
 
     # ── 2b. Single-file safetensors ───────────────────────────────────
@@ -225,13 +236,14 @@ class PlatformApplicationBuilder:
             lifecycle_repository=lifecycle_repository,
         )
         lifecycle_manager = SimpleLifecycleManager()
-        gpu_tracker = GPUResourceTracker(
-            total_vram_gb=getattr(config.serving, 'gpu_vram_gb', 18)
-        )
-        from llm_platform.services.concurrency import ConcurrencyTracker
+        gpu_tracker = GPUResourceTracker(total_vram_gb=config.serving.gpu_vram_gb)
         concurrency_tracker = ConcurrencyTracker()
 
-        router = CapabilityRouter(gpu_tracker=gpu_tracker, concurrency_tracker=concurrency_tracker)
+        router = CapabilityRouter(
+            gpu_tracker=gpu_tracker,
+            concurrency_tracker=concurrency_tracker,
+            registry=registry,
+        )
         model_server = build_model_server(config.serving)
         compatibility_checker = DefaultCompatibilityChecker(
             set(config.serving.supported_engines),
@@ -251,33 +263,17 @@ class PlatformApplicationBuilder:
             telemetry_provider=telemetry_provider,
             model_server=model_server,
             compatibility_checker=compatibility_checker,
-            model_cache_dir=getattr(config.serving, 'model_cache_dir', './data/model-cache'),
+            model_cache_dir=config.serving.model_cache_dir,
             gpu_tracker=gpu_tracker,
             concurrency_tracker=concurrency_tracker,
-            num_speculative_tokens=getattr(config.serving, 'num_speculative_tokens', 5),
+            num_speculative_tokens=config.serving.num_speculative_tokens,
+            trust_remote_code=config.serving.huggingface.trust_remote_code,
         )
         health_service = HealthService(model_server=model_server, telemetry_provider=telemetry_provider)
 
-        try:
-            # Auto-create tables if they don't exist
-            if config.database.engine.lower() == "sqlite":
-                from pathlib import Path
-                Path(config.database.path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
-                from sqlalchemy import create_engine
-                from llm_platform.database.models import Base
-                engine = create_engine(config.database.sqlalchemy_url)
-                Base.metadata.create_all(bind=engine)
-
-            existing_models = model_repository.list()
-            
-            # Auto-sync models found on SSD cache into the database
-            import uuid
-            from datetime import datetime, timezone
-            from llm_platform.schemas.registry import ModelRecord, DeploymentRecord
-            from llm_platform.schemas.enums import ModelStatus, DeploymentStatus
-            from pathlib import Path
-            
-            cache_path = Path(getattr(config.serving, 'model_cache_dir', './data/model-cache')).expanduser().resolve()
+        existing_models = model_repository.list()
+        if config.serving.auto_register_cached_models:
+            cache_path = Path(config.serving.model_cache_dir).expanduser().resolve()
             if cache_path.exists():
                 for d in cache_path.iterdir():
                     if d.is_dir() and d.name.startswith("models--"):
@@ -286,11 +282,15 @@ class PlatformApplicationBuilder:
                         # Skip large models (7B+) that would starve smaller models on a single GPU
                         vram_estimate = _read_model_vram_from_cache(d)
                         if vram_estimate > 10:
-                            print(f"[SSD Sync] Skipping large model {repo_id} ({vram_estimate}GB) to preserve GPU for multi-model serving.")
+                            logger.info(
+                                "Skipping cached model %s (%s GB) to preserve GPU capacity",
+                                repo_id,
+                                vram_estimate,
+                            )
                             continue
                         
                         if not any(m.name == repo_id for m in existing_models):
-                            print(f"[SSD Sync] Found un-registered model on SSD: {repo_id}. Auto-registering...")
+                            logger.info("Auto-registering cached model %s", repo_id)
                             model_id = str(uuid.uuid4())
                             
                             # Assign capabilities based on model identity
@@ -313,7 +313,7 @@ class PlatformApplicationBuilder:
                                 memory_requirement_gb=_read_model_vram_from_cache(d),
                                 ownership="system",
                                 status=ModelStatus.REGISTERED,
-                                created_at=datetime.now(timezone.utc),
+                                created_at=datetime.now(UTC),
                                 metadata={"from_ssd_sync": True}
                             )
                             model_repository.save(new_model)
@@ -324,19 +324,14 @@ class PlatformApplicationBuilder:
                                 endpoint="http://localhost:pending",
                                 engine="vllm",
                                 status=DeploymentStatus.PENDING,
-                                created_at=datetime.now(timezone.utc),
+                                created_at=datetime.now(UTC),
                                 metadata={}
                             )
                             deployment_repository.save(new_deployment)
-                            vram = _read_model_vram_from_cache(d)
-                            print(f"[SSD Sync] Successfully registered {repo_id} as PENDING.")
-            
-            existing_models = model_repository.list()
-            print(f"[Bootstrap] Initialized with {len(existing_models)} models in registry.")
-                
-        except Exception as e:
-            print(f"Seeding issue: {e}")
+                            logger.info("Registered cached model %s as PENDING", repo_id)
 
+            existing_models = model_repository.list()
+        logger.info("Initialized with %s models in registry", len(existing_models))
 
         return PlatformApplication(
             config=config,
@@ -353,7 +348,7 @@ class PlatformApplicationBuilder:
             gpu_tracker=gpu_tracker,
         )
 
-    def create_fastapi_app(self, path: str | Path = "configs/platform.yaml") -> "FastAPI":
+    def create_fastapi_app(self, path: str | Path = "configs/platform.yaml") -> FastAPI:
         """Build and return a FastAPI application for the given config file."""
         from llm_platform.gateway.app import create_app
 

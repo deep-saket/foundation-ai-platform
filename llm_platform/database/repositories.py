@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from llm_platform.database.models import DeploymentTable, LifecycleTable, ModelTable, TelemetryTable
+from llm_platform.database.models import (
+    DeploymentTable,
+    LifecycleTable,
+    ModelTable,
+    TelemetryTable,
+)
 from llm_platform.interfaces.repositories import (
     IDeploymentRepository,
     ILifecycleRepository,
     IModelRepository,
     ITelemetryRepository,
 )
+from llm_platform.schemas.enums import DeploymentStatus, LifecycleState, ModelStatus
 from llm_platform.schemas.registry import DeploymentRecord, LifecycleRecord, ModelRecord
 from llm_platform.schemas.telemetry import MetricsSnapshot, TelemetryEvent
 from llm_platform.utils.errors import NotFoundError
@@ -33,7 +39,7 @@ def _model_from_row(row: ModelTable) -> ModelRecord:
         vllm_eagle_head=row.vllm_eagle_head,
         memory_requirement_gb=row.memory_requirement_gb,
         ownership=row.ownership,
-        status=row.status,
+        status=ModelStatus(row.status),
         created_at=row.created_at,
         metadata=row.metadata_json,
     )
@@ -45,7 +51,7 @@ def _deployment_from_row(row: DeploymentTable) -> DeploymentRecord:
         model_id=row.model_id,
         endpoint=row.endpoint,
         engine=row.engine,
-        status=row.status,
+        status=DeploymentStatus(row.status),
         last_used=row.last_used,
         created_at=row.created_at,
         metadata=row.metadata_json,
@@ -55,7 +61,7 @@ def _deployment_from_row(row: DeploymentTable) -> DeploymentRecord:
 def _lifecycle_from_row(row: LifecycleTable) -> LifecycleRecord:
     return LifecycleRecord(
         deployment_id=row.deployment_id,
-        state=row.state,
+        state=LifecycleState(row.state),
         last_transition=row.last_transition,
         idle_duration_seconds=row.idle_duration_seconds,
     )

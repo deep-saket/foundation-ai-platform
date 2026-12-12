@@ -5,12 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from alembic import command
 from alembic.config import Config
 
+from alembic import command
 from llm_platform.bootstrap import PlatformApplicationBuilder
 from llm_platform.schemas.config import PlatformConfig
-from llm_platform.schemas.registry import DeploymentCreateRequest, ModelRegistrationRequest
+from llm_platform.schemas.registry import (
+    ModelRegistrationRequest,
+)
 from llm_platform.utils.config_loader import ConfigLoader
 
 ROOT = Path(__file__).resolve().parents[1]

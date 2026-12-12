@@ -25,8 +25,9 @@ from llm_platform.schemas.routing import RouteDecision, RouteRequest
 from llm_platform.utils.errors import RoutingError
 
 if TYPE_CHECKING:
-    from llm_platform.services.gpu_tracker import GPUResourceTracker
+    from llm_platform.interfaces.registry import IRegistry
     from llm_platform.services.concurrency import ConcurrencyTracker
+    from llm_platform.services.gpu_tracker import GPUResourceTracker
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +37,14 @@ class CapabilityRouter(IRouter):
     GPU-aware scheduling, load balancing, and eviction support."""
 
     def __init__(
-        self, 
-        gpu_tracker: "GPUResourceTracker | None" = None,
-        concurrency_tracker: "ConcurrencyTracker | None" = None,
+        self,
+        gpu_tracker: GPUResourceTracker | None = None,
+        concurrency_tracker: ConcurrencyTracker | None = None,
+        registry: IRegistry | None = None,
     ) -> None:
         self._gpu_tracker = gpu_tracker
         self._concurrency_tracker = concurrency_tracker
+        self._registry = registry
 
     def route(
         self,
@@ -78,7 +81,7 @@ class CapabilityRouter(IRouter):
         ready_idle: list[tuple[ModelRecord, DeploymentRecord]] = []
         ready_busy: list[tuple[ModelRecord, DeploymentRecord]] = []
         booting: list[tuple[ModelRecord, DeploymentRecord]] = []
-        sitting_on_disk: list[tuple[ModelRecord, DeploymentRecord]] = []
+        sitting_on_disk: list[tuple[ModelRecord, DeploymentRecord | None]] = []
 
         for model in capable_models:
             model_deployments = deployments_by_model.get(model.id, [])
@@ -143,17 +146,22 @@ class CapabilityRouter(IRouter):
         # 3b. All running deployments are busy (or none exist). Try to Scale-Out using fresh models!
         if sitting_on_disk:
             # We want to spin up a new model from sitting_on_disk
-            scale_out_candidates = []
-            for model, dep in sitting_on_disk:
+            scale_out_candidates: list[
+                tuple[ModelRecord, DeploymentRecord | None, str | None]
+            ] = []
+            for disk_model, disk_dep in sitting_on_disk:
                 if self._gpu_tracker:
-                    if self._gpu_tracker.can_fit(model.memory_requirement_gb):
-                        scale_out_candidates.append((model, dep, None))
-                    else:
-                        evict_id = self._gpu_tracker.find_evictable(request.metadata.get("_registry"), model.memory_requirement_gb)
+                    if self._gpu_tracker.can_fit(disk_model.memory_requirement_gb):
+                        scale_out_candidates.append((disk_model, disk_dep, None))
+                    elif self._registry is not None:
+                        evict_id = self._gpu_tracker.find_evictable(
+                            self._registry,
+                            disk_model.memory_requirement_gb,
+                        )
                         if evict_id:
-                            scale_out_candidates.append((model, dep, evict_id))
+                            scale_out_candidates.append((disk_model, disk_dep, evict_id))
                 else:
-                    scale_out_candidates.append((model, dep, None))
+                    scale_out_candidates.append((disk_model, disk_dep, None))
 
             # If GPU is currently full but nothing is evictable (all models still booting),
             # still queue a cold start — the _global_boot_lock will serialize it safely.
@@ -164,9 +172,9 @@ class CapabilityRouter(IRouter):
                 # Prioritize preferred_model_id if specified
                 if request.preferred_model_id:
                     scale_out_candidates.sort(key=lambda c: c[0].id != request.preferred_model_id)
-                selected_model, selected_dep, evict_id = scale_out_candidates[0]
-                dep_id = selected_dep.deployment_id if selected_dep else None
-                endpoint = selected_dep.endpoint if selected_dep else None
+                candidate_model, candidate_dep, evict_id = scale_out_candidates[0]
+                dep_id = candidate_dep.deployment_id if candidate_dep else None
+                endpoint = candidate_dep.endpoint if candidate_dep else None
                 
                 reason = "Cold start"
                 if ready_busy:
@@ -177,7 +185,7 @@ class CapabilityRouter(IRouter):
                     reason += f" (GPU has {self._gpu_tracker.available_vram_gb}GB free, queuing behind boot lock)"
 
                 return RouteDecision(
-                    model_id=selected_model.id,
+                    model_id=candidate_model.id,
                     deployment_id=dep_id,
                     endpoint=endpoint,
                     capability=request.capability,

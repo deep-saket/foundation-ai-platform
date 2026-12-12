@@ -3,9 +3,13 @@ platform:
   environment: development
 
 gateway:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8000
   enable_metrics: true
+  api_key_env: LLM_PLATFORM_API_KEY
+  cors_allowed_origins:
+    - http://127.0.0.1:3000
+    - http://localhost:3000
 
 database:
   engine: sqlite
@@ -30,13 +34,15 @@ serving:
   model_cache_dir: ./data/model-cache
   gpu_vram_gb: 48
   num_speculative_tokens: 5
+  auto_register_cached_models: false
+  prewarm_capabilities: []
   vllm:
     base_url: http://localhost:8001
-    api_key: token-abc123
+    api_key: null
     default_remote_model: Qwen/Qwen2.5-7B-Instruct
   tgi:
     base_url: http://localhost:8002
-    api_key: "-"
+    api_key: null
     default_remote_model: tgi
   huggingface:
     trust_remote_code: false

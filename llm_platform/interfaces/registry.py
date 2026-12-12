@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from llm_platform.interfaces.repositories import IDeploymentRepository, ILifecycleRepository, IModelRepository
+from llm_platform.interfaces.repositories import (
+    IDeploymentRepository,
+    ILifecycleRepository,
+    IModelRepository,
+)
 from llm_platform.schemas.registry import (
     DeploymentCreateRequest,
     DeploymentRecord,

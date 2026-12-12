@@ -19,5 +19,9 @@ class ValidationError(PlatformError):
     """Raised when validation fails outside Pydantic models."""
 
 
+class BackendError(PlatformError):
+    """Raised when a configured serving backend is unavailable or malformed."""
+
+
 class RoutingError(PlatformError):
     """Raised when routing cannot find an eligible deployment."""

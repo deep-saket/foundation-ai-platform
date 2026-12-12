@@ -7,9 +7,11 @@ subsystems. Environment overrides are applied before validation.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from urllib.parse import quote_plus
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 class PlatformMetadataConfig(BaseModel):
@@ -22,9 +24,20 @@ class PlatformMetadataConfig(BaseModel):
 class GatewayConfig(BaseModel):
     """Gateway network settings."""
 
-    host: str = "0.0.0.0"
-    port: int = 8000
+    host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
     enable_metrics: bool = True
+    api_key_env: str = "LLM_PLATFORM_API_KEY"
+    cors_allowed_origins: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_bind_safety(self) -> GatewayConfig:
+        """Require authentication before exposing the gateway off-host."""
+        if self.host not in {"127.0.0.1", "localhost", "::1"} and not os.getenv(self.api_key_env):
+            raise ValueError(
+                f"Refusing non-loopback bind {self.host!r} without {self.api_key_env}"
+            )
+        return self
 
 
 class DatabaseConfig(BaseModel):
@@ -46,7 +59,7 @@ class DatabaseConfig(BaseModel):
     url: str | None = None
     echo: bool = False
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def sqlalchemy_url(self) -> str:
         """Build the SQLAlchemy URL for the configured database engine."""
@@ -61,21 +74,21 @@ class DatabaseConfig(BaseModel):
             port = self.port or 5432
             credentials = ""
             if self.username:
-                credentials = self.username
+                credentials = quote_plus(self.username)
                 if self.password:
-                    credentials = f"{credentials}:{self.password}"
+                    credentials = f"{credentials}:{quote_plus(self.password)}"
                 credentials = f"{credentials}@"
-            return f"postgresql+{driver}://{credentials}{self.host}:{port}/{self.database}"
+            return f"postgresql+{driver}://{credentials}{self.host}:{port}/{quote_plus(self.database)}"
         if engine == "mysql":
             driver = self.driver or "pymysql"
             port = self.port or 3306
             credentials = ""
             if self.username:
-                credentials = self.username
+                credentials = quote_plus(self.username)
                 if self.password:
-                    credentials = f"{credentials}:{self.password}"
+                    credentials = f"{credentials}:{quote_plus(self.password)}"
                 credentials = f"{credentials}@"
-            return f"mysql+{driver}://{credentials}{self.host}:{port}/{self.database}"
+            return f"mysql+{driver}://{credentials}{self.host}:{port}/{quote_plus(self.database)}"
         raise ValueError(f"Unsupported database engine: {self.engine}")
 
 
@@ -88,9 +101,9 @@ class PluginConfig(BaseModel):
 class HuggingFaceGenerationDefaults(BaseModel):
     """Default generation parameters for the Transformers backend."""
 
-    max_new_tokens: int = 96
-    temperature: float = 0.0
-    top_p: float = 1.0
+    max_new_tokens: int = Field(default=96, ge=1)
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    top_p: float = Field(default=1.0, gt=0.0, le=1.0)
     do_sample: bool = False
 
 
@@ -107,12 +120,12 @@ class OpenAICompatibleBackendConfig(BaseModel):
     """Settings for a remote OpenAI-compatible inference backend."""
 
     base_url: str | None = None
-    api_key: str = "-"
+    api_key: str | None = None
     health_path: str = "/health"
     models_path: str = "/v1/models"
     chat_completions_path: str = "/v1/chat/completions"
     metrics_path: str = "/metrics"
-    request_timeout_seconds: float = 300.0
+    request_timeout_seconds: float = Field(default=300.0, gt=0.0)
     default_remote_model: str | None = None
 
 
@@ -141,8 +154,10 @@ class ServingConfig(BaseModel):
     default_placement: str = "cpu"
     fallback_placements: list[str] = Field(default_factory=list)
     model_cache_dir: str = "./data/model-cache"
-    gpu_vram_gb: int = 24  # Total GPU VRAM budget for model scheduling
-    num_speculative_tokens: int = 5  # Default EAGLE speculative decode tokens
+    gpu_vram_gb: int = Field(default=24, gt=0)
+    num_speculative_tokens: int = Field(default=5, ge=0)
+    auto_register_cached_models: bool = False
+    prewarm_capabilities: list[str] = Field(default_factory=list)
     huggingface: HuggingFaceRuntimeConfig = Field(default_factory=HuggingFaceRuntimeConfig)
     vllm: OpenAICompatibleBackendConfig = Field(default_factory=OpenAICompatibleBackendConfig)
     tgi: OpenAICompatibleBackendConfig = Field(default_factory=OpenAICompatibleBackendConfig)

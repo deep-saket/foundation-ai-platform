@@ -1,84 +1,106 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Foundation AI - EXL Theme</title>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Foundation | Model Console</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
 </head>
 <body>
-    <div class="app-container">
-        <!-- Sidebar / Navigation -->
-        <aside class="sidebar">
-            <div class="logo-container">
-                <div class="logo-icon"></div>
-                <h2>Foundation AI</h2>
-            </div>
-            
-            <div class="persona-selector">
-                <label for="persona">Select Persona</label>
-                <div class="select-wrapper">
-                    <select id="persona">
-                        <option value="chat">Tyrion Lannister (Chat)</option>
-                        <option value="math">Euclid (Math)</option>
-                        <option value="reasoning">Socrates (Reasoning)</option>
-                        <option value="summarization">TL;DR (Summarization)</option>
-                    </select>
-                    <i class="fas fa-chevron-down select-icon"></i>
-                </div>
-            </div>
-            
-            <div class="status-indicator">
-                <div class="status-dot"></div>
-                <span>Platform Online</span>
-            </div>
+  <aside class="rail">
+    <a class="brand" href="#fleet"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span>foundation<span class="brand-sub">MODEL CONSOLE</span></span></a>
+    <nav aria-label="Console views">
+      <a href="#fleet" data-view="fleet"><span aria-hidden="true">01</span> Deployments</a>
+      <a href="#playground" data-view="playground"><span aria-hidden="true">02</span> Playground</a>
+      <a href="#escalation" data-view="escalation"><span aria-hidden="true">03</span> Escalation Lab</a>
+    </nav>
+    <div class="rail-footer"><span class="status-dot" id="connection-dot"></span><span id="connection">Connecting</span></div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <span>INFERENCE / OPERATIONS</span>
+      <div class="actions"><button id="refresh" type="button">Refresh</button><button id="access" type="button">API access</button></div>
+    </header>
+    <p class="notice" id="notice" role="status" hidden></p>
 
-            <button id="clear-context-btn" class="clear-context-btn">
-                <i class="fas fa-rotate-left"></i> Clear Context
-            </button>
-        </aside>
+    <section id="fleet" aria-labelledby="fleet-title">
+      <div class="intro">
+        <p class="eyebrow">Registry &amp; runtime</p>
+        <h1 id="fleet-title">Deployments</h1>
+        <p>Browse the model registry, check deployment state, and open a live model session.</p>
+      </div>
+      <div class="stats" id="fleet-stats"></div>
+      <div class="panel">
+        <div class="panel-head"><div><h2>Model inventory</h2><p id="inventory-count"></p></div>
+          <div class="actions filters"><label class="sr-only" for="search">Find a model</label><input id="search" placeholder="Find a model">
+            <label class="sr-only" for="state-filter">Deployment state</label>
+            <select id="state-filter"><option value="all">All states</option><option value="ready">Ready</option><option value="pending">Pending</option><option value="unloaded">Unloaded</option><option value="failed">Failed</option><option value="registered">Registered only</option></select>
+          </div>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>Model / deployment</th><th>State</th><th>Capabilities</th><th>In flight</th><th>Action</th></tr></thead><tbody id="inventory"></tbody></table></div>
+      </div>
+    </section>
 
-        <!-- Main Chat Area -->
-        <main class="chat-area">
-            <header class="chat-header">
-                <div class="header-info">
-                    <h3 id="current-persona-title">Tyrion Lannister</h3>
-                    <p id="current-persona-desc">General conversational assistant.</p>
-                </div>
-            </header>
+    <section id="playground" aria-labelledby="playground-title" hidden>
+      <div class="intro"><p class="eyebrow">Live inference</p><h1 id="playground-title">Playground</h1><p>Chat with a selected deployment and inspect the exact JSON exchanged with the gateway.</p></div>
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head"><h2>Conversation</h2><button id="clear-chat" type="button">New conversation</button></div>
+          <div id="conversation" class="conversation" aria-live="polite"></div>
+          <form id="chat-form" class="composer">
+            <label for="chat-prompt" class="sr-only">Message</label>
+            <textarea id="chat-prompt" placeholder="Write a message..." rows="3" required></textarea>
+            <div class="actions"><button type="button" id="sample">Use sample prompt</button><button class="primary" id="send" type="submit">Send message</button></div>
+          </form>
+        </div>
+        <div class="panel inspector">
+          <h2>Deployment settings</h2>
+          <label>Ready deployment<select id="chat-model"></select></label>
+          <label>Capability<select id="chat-capability"></select></label>
+          <div class="fields"><label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1" value="0"></label><label>Max tokens<input id="max-tokens" type="number" min="1" max="2048" value="256"></label></div>
+          <div id="endpoint-info"></div>
+          <details open><summary>Request JSON</summary><pre id="request-json">Send a message to inspect the request.</pre></details>
+          <details open><summary>Response JSON</summary><pre id="response-json">Waiting for a response.</pre></details>
+        </div>
+      </div>
+    </section>
 
-            <div class="chat-history" id="chat-history">
-                <!-- Welcome Message -->
-                <div class="message system-message fade-in">
-                    <div class="avatar"><i class="fas fa-robot"></i></div>
-                    <div class="message-content">
-                        Welcome to Foundation AI. Select a persona from the left and start typing!
-                    </div>
-                </div>
-            </div>
-
-            <div class="chat-input-container">
-                <form id="chat-form">
-                    <textarea 
-                        id="prompt-input" 
-                        placeholder="Type your prompt here... (Press Enter to send, Shift+Enter for new line)"
-                        rows="1"
-                    ></textarea>
-                    <button type="submit" id="send-btn" class="send-btn">
-                        <i class="fas fa-paper-plane"></i>
-                    </button>
-                </form>
-            </div>
-        </main>
-    </div>
-
-    <!-- Loading Overlay for initial connection (optional) -->
-    <div class="loader-overlay" id="loader" style="display: none;">
-        <div class="spinner"></div>
-    </div>
-
-    <script src="app.js"></script>
+    <section id="escalation" aria-labelledby="escalation-title" hidden>
+      <div class="intro"><p class="eyebrow">Routing analysis</p><h1 id="escalation-title">Escalation Lab</h1><p>Compare live model responses, test backend-failure fallback, and inspect recent gateway traffic.</p></div>
+      <div class="panel lab">
+        <div class="panel-head"><div><h2>Run a routing experiment</h2><p>Uses ready deployments registered with this gateway.</p></div></div>
+        <form id="lab-form" class="lab-form">
+          <div class="fields lab-fields">
+            <label>Primary deployment<select id="lab-primary"></select></label>
+            <label>Secondary deployment<select id="lab-secondary"></select></label>
+            <label>Capability<select id="lab-capability"></select></label>
+            <label>Run mode<select id="lab-mode"><option value="single">Primary only</option><option value="compare">Compare both</option><option value="on_error">Escalate on backend error</option></select></label>
+          </div>
+          <label>Prompt<textarea id="lab-prompt" rows="2" required placeholder="Ask both models the same question..."></textarea></label>
+          <div class="actions"><span id="lab-hint"></span><button id="run-lab" type="submit" class="primary">Run experiment</button></div>
+        </form>
+        <div id="lab-results" class="lab-results" aria-live="polite"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div><h2>Recent request analysis</h2><p id="event-count"></p></div>
+          <div class="actions filters"><label class="sr-only" for="event-model">Filter model</label><select id="event-model"></select>
+            <label class="sr-only" for="event-kind">Filter event</label><select id="event-kind"><option value="all">All events</option><option value="escalated">Escalations / fallbacks</option><option value="cold_start">Cold starts</option><option value="error">Errors</option></select>
+            <button id="export" type="button">Export CSV</button></div>
+        </div>
+        <div id="event-stats" class="analysis-stats"></div>
+        <div id="latency-chart" class="latency-chart" aria-label="Recent request latency chart"></div>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Model</th><th>Capability</th><th>Routing decision</th><th>Latency</th></tr></thead><tbody id="events"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="credentials">
+    <form id="access-form">
+      <h2>Gateway access</h2>
+      <p>Enter the gateway API key. It stays in memory until this page closes or reloads.</p>
+      <label>API key<input id="api-key" type="password" autocomplete="off"></label>
+      <div class="actions"><button type="button" id="cancel-access">Cancel</button><button class="primary" type="submit">Connect</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

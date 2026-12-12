@@ -14,3 +14,4 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+/deployment/.env.dgx-gemma

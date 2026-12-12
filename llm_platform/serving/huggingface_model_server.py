@@ -16,9 +16,17 @@ from typing import Any
 
 from llm_platform.interfaces.model_server import IModelServer
 from llm_platform.schemas.config import ServingConfig
+from llm_platform.schemas.enums import DeploymentStatus
 from llm_platform.schemas.gateway import ChatCompletionRequest
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord
-from llm_platform.serving.placement import discover_placement_availability, resolve_placement
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+)
+from llm_platform.serving.placement import (
+    discover_placement_availability,
+    resolve_placement,
+)
 from llm_platform.utils.errors import NotFoundError, ValidationError
 
 
@@ -91,7 +99,7 @@ class HuggingFaceModelServer(IModelServer):
             model_id=model.id,
             endpoint=request.endpoint,
             engine=request.engine or model.engine,
-            status="ready",
+            status=DeploymentStatus.READY,
             metadata={
                 **request.metadata,
                 "source_model_id": source_model_id,
@@ -122,6 +130,7 @@ class HuggingFaceModelServer(IModelServer):
             raise NotFoundError(f"Deployment not loaded: {deployment_id}")
         try:
             import gc
+
             import torch
 
             del loaded
@@ -153,7 +162,6 @@ class HuggingFaceModelServer(IModelServer):
         Returns:
             Generated assistant text.
         """
-        runtime = self._lazy_runtime_imports()
         with self._lock:
             loaded = self._loaded_deployments.get(deployment.deployment_id)
         if loaded is None:

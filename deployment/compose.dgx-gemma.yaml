@@ -1,0 +1,79 @@
+name: foundation-gemma-e2b
+
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.gateway
+    restart: unless-stopped
+    depends_on:
+      vllm:
+        condition: service_healthy
+    environment:
+      LLM_PLATFORM_API_KEY: ${LLM_PLATFORM_API_KEY:?Set LLM_PLATFORM_API_KEY}
+      LLM_PLATFORM__GATEWAY__HOST: 0.0.0.0
+      LLM_PLATFORM__DATABASE__PATH: /app/data/platform.db
+      LLM_PLATFORM__SERVING__IMPLEMENTATION: vllm
+      LLM_PLATFORM__SERVING__VLLM__BASE_URL: http://vllm:8000
+      LLM_PLATFORM__SERVING__VLLM__API_KEY: ${VLLM_API_KEY:?Set VLLM_API_KEY}
+      GEMMA_MODEL_ID: ${GEMMA_MODEL_ID:-google/gemma-4-E2B-it}
+      GEMMA_MODEL_REVISION: ${GEMMA_MODEL_REVISION:-4adf15748de9e1a0097b6274cee9c15836c41c37}
+    volumes:
+      - registry:/app/data
+      - ./register_dgx_gemma.py:/app/register_dgx_gemma.py:ro
+    ports:
+      - '127.0.0.1:${DGX_GATEWAY_PORT:-18000}:8000'
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python register_dgx_gemma.py
+        exec uvicorn llm_platform.gateway.app:create_default_app --factory --host 0.0.0.0 --port 8000
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  vllm:
+    image: ${DGX_VLLM_IMAGE:-vllm/vllm-openai:gemma4-cu130}
+    restart: unless-stopped
+    shm_size: 4gb
+    devices:
+      - 'nvidia.com/gpu=0'
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '60'
+      VLLM_API_KEY: ${VLLM_API_KEY:?Set VLLM_API_KEY}
+    volumes:
+      - model-weights:/cache/huggingface
+    command:
+      - --model
+      - ${GEMMA_MODEL_ID:-google/gemma-4-E2B-it}
+      - --revision
+      - ${GEMMA_MODEL_REVISION:-4adf15748de9e1a0097b6274cee9c15836c41c37}
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8000'
+      - --dtype
+      - bfloat16
+      - --max-model-len
+      - '${DGX_MAX_MODEL_LEN:-4096}'
+      - --max-num-seqs
+      - '4'
+      - --gpu-memory-utilization
+      - '${DGX_GPU_MEMORY_UTILIZATION:-0.20}'
+      - --limit-mm-per-prompt
+      - '{"image": 0, "audio": 0}'
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60m
+
+volumes:
+  registry:
+  model-weights:

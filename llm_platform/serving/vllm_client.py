@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from llm_platform.schemas.config import OpenAICompatibleBackendConfig
-from llm_platform.serving.openai_compatible_remote import OpenAICompatibleRemoteModelServer
+from llm_platform.serving.openai_compatible_remote import (
+    OpenAICompatibleRemoteModelServer,
+)
 
 
 class VLLMModelServer(OpenAICompatibleRemoteModelServer):

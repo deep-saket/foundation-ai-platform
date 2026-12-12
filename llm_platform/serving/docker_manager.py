@@ -1,5 +1,6 @@
-import docker # for docker-py SDK
-import yaml # for parsing vllm_config.yaml
+import docker  # for docker-py SDK
+import yaml  # for parsing vllm_config.yaml
+
 
 class DockerManager: # Object managing Docker containers
 	def __init__(self, config_path: str): # constructor; runs auto whenever DockerManager object created
@@ -7,7 +8,7 @@ class DockerManager: # Object managing Docker containers
 		self.client = docker.from_env() # connects brev env var to Daemon and saves this connection as self.client
 		
 		# Open yaml, converts text to dict and extracts data under "serving:" header; saves into self.config
-		with open(config_path, 'r') as file:
+		with open(config_path) as file:
 			self.config = yaml.safe_load(file)['serving']
 
 	def start_vllm_server(self):

@@ -11,7 +11,11 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from llm_platform.schemas.gateway import ChatCompletionRequest
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+)
 
 
 class IModelServer(ABC):

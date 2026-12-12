@@ -1,9 +1,10 @@
 """Background worker for model lifecycle management."""
 
 import asyncio
+
 from fastapi import FastAPI
 
-from llm_platform.schemas.enums import LifecycleState, DeploymentStatus
+from llm_platform.schemas.enums import DeploymentStatus, LifecycleState
 
 
 async def run_lifecycle_loop(app: FastAPI):

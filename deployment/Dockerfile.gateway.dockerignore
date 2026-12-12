@@ -1,0 +1,16 @@
+**
+!pyproject.toml
+!README.md
+!llm_platform/
+!llm_platform/**
+!web_ui/
+!web_ui/**
+!configs/
+!configs/**
+!scripts/
+!scripts/**
+!alembic/
+!alembic/**
+!alembic.ini
+**/__pycache__
+**/*.pyc

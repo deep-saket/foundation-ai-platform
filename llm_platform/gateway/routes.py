@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from llm_platform.bootstrap import PlatformApplication
 from llm_platform.gateway.dependencies import get_application, get_chat_service
-from llm_platform.services.chat import ChatService
 from llm_platform.schemas.gateway import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -24,8 +23,14 @@ from llm_platform.schemas.gateway import (
     OpenAIChatMessage,
     ValidationResponse,
 )
-from llm_platform.utils.errors import NotFoundError, PlatformError, RoutingError, ValidationError
-
+from llm_platform.services.chat import ChatService
+from llm_platform.utils.errors import (
+    BackendError,
+    NotFoundError,
+    PlatformError,
+    RoutingError,
+    ValidationError,
+)
 
 router = APIRouter()
 v1_router = APIRouter(prefix="/v1")
@@ -36,6 +41,8 @@ def _translate_error(error: PlatformError) -> HTTPException:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
     if isinstance(error, (RoutingError, ValidationError)):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    if isinstance(error, BackendError):
+        return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error))
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(error))
 
 
@@ -61,7 +68,7 @@ async def create_openai_chat_completion(
         raise _translate_error(error) from error
     return OpenAIChatCompletionResponse(
         id=response.request_id,
-        created=int(datetime.now(timezone.utc).timestamp()),
+        created=int(datetime.now(UTC).timestamp()),
         model=response.route.model_id,
         choices=[
             OpenAIChatChoice(
@@ -298,26 +305,21 @@ def get_inference_metrics(
     """
     snapshot = application.telemetry_provider.snapshot()
     
-    # Get recent events for per-request breakdown
-    events = []
-    try:
-        raw_events = application.telemetry_provider._repository.list()
-        for event in raw_events[-limit:]:
-            events.append({
-                "request_id": event.request_id,
-                "model_name": event.model_name,
-                "e2e_latency_ms": round(event.e2e_latency_ms, 2),
-                "ttft_ms": round(event.ttft_ms, 2),
-                "tpot_ms": round(event.tpot_ms, 2),
-                "itl_ms": round(event.itl_ms, 2),
-                "completion_tokens": event.completion_tokens,
-                "speculative_decoding": event.speculative_decoding,
-                "timestamp": event.timestamp.isoformat(),
-                "metadata": event.metadata,
-            })
-    except AttributeError:
-        # NoOpTelemetryProvider has no _repository
-        pass
+    events = [
+        {
+            "request_id": event.request_id,
+            "model_name": event.model_name,
+            "e2e_latency_ms": round(event.e2e_latency_ms, 2),
+            "ttft_ms": round(event.ttft_ms, 2),
+            "tpot_ms": round(event.tpot_ms, 2),
+            "itl_ms": round(event.itl_ms, 2),
+            "completion_tokens": event.completion_tokens,
+            "speculative_decoding": event.speculative_decoding,
+            "timestamp": event.timestamp.isoformat(),
+            "metadata": event.metadata,
+        }
+        for event in application.telemetry_provider.recent_events(limit)
+    ]
 
     return {
         "summary": {
@@ -341,4 +343,3 @@ def get_inference_metrics_root(
     limit: int = 50,
 ) -> dict[str, object]:
     return get_inference_metrics(application, limit)
-

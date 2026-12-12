@@ -8,8 +8,13 @@ requiring GPU-capable hardware. It should remain deterministic and cheap.
 from __future__ import annotations
 
 from llm_platform.interfaces.model_server import IModelServer
+from llm_platform.schemas.enums import DeploymentStatus
 from llm_platform.schemas.gateway import ChatCompletionRequest
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+)
 
 
 class FakeModelServer(IModelServer):
@@ -29,7 +34,7 @@ class FakeModelServer(IModelServer):
             model_id=model.id,
             endpoint=request.endpoint,
             engine=request.engine or model.engine,
-            status="ready",
+            status=DeploymentStatus.READY,
             metadata={"placeholder": "deployment created by fake server", **request.metadata},
         )
 

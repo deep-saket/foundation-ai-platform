@@ -17,3 +17,7 @@ class ITelemetryProvider(ABC):
     @abstractmethod
     def snapshot(self) -> MetricsSnapshot:
         """Return current aggregate metrics."""
+
+    @abstractmethod
+    def recent_events(self, limit: int) -> list[TelemetryEvent]:
+        """Return up to ``limit`` most recent telemetry events."""

@@ -12,11 +12,9 @@ import asyncio
 import json
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from time import perf_counter
 from typing import TYPE_CHECKING
-
-_global_boot_lock = asyncio.Lock()
 
 from llm_platform.interfaces.lifecycle import ILifecycleManager
 from llm_platform.interfaces.model_server import IModelServer
@@ -24,15 +22,19 @@ from llm_platform.interfaces.registry import IRegistry
 from llm_platform.interfaces.router import IRouter
 from llm_platform.interfaces.telemetry import ITelemetryProvider
 from llm_platform.schemas.gateway import ChatCompletionRequest, ChatCompletionResponse
-from llm_platform.schemas.routing import RouteRequest
+from llm_platform.schemas.enums import DeploymentStatus, LifecycleState, ModelStatus
+from llm_platform.schemas.routing import RouteDecision, RouteRequest
 from llm_platform.schemas.telemetry import TelemetryEvent
-from llm_platform.utils.errors import NotFoundError
+from llm_platform.utils.errors import NotFoundError, ValidationError
 
 if TYPE_CHECKING:
-    from llm_platform.services.gpu_tracker import GPUResourceTracker
+    from llm_platform.interfaces.compatibility import ICompatibilityChecker
+    from llm_platform.schemas.registry import DeploymentRecord, ModelRecord
     from llm_platform.services.concurrency import ConcurrencyTracker
+    from llm_platform.services.gpu_tracker import GPUResourceTracker
 
 logger = logging.getLogger(__name__)
+_global_boot_lock = asyncio.Lock()
 
 
 class ChatService:
@@ -43,11 +45,12 @@ class ChatService:
         lifecycle_manager: ILifecycleManager,
         telemetry_provider: ITelemetryProvider,
         model_server: IModelServer,
-        compatibility_checker: "ICompatibilityChecker | None" = None,
+        compatibility_checker: ICompatibilityChecker | None = None,
         model_cache_dir: str = "./data/model-cache",
-        gpu_tracker: "GPUResourceTracker | None" = None,
-        concurrency_tracker: "ConcurrencyTracker | None" = None,
+        gpu_tracker: GPUResourceTracker | None = None,
+        concurrency_tracker: ConcurrencyTracker | None = None,
         num_speculative_tokens: int = 5,
+        trust_remote_code: bool = False,
     ) -> None:
         self._registry = registry
         self._router = router
@@ -59,6 +62,7 @@ class ChatService:
         self._gpu_tracker = gpu_tracker
         self._concurrency_tracker = concurrency_tracker
         self._num_speculative_tokens = num_speculative_tokens
+        self._trust_remote_code = trust_remote_code
         # Per-model lock: prevents concurrent cold-start races
         self._cold_start_locks: dict[str, asyncio.Lock] = {}
         # Global routing lock: ensures atomic decisions for concurrent requests
@@ -72,7 +76,7 @@ class ChatService:
         """Asynchronously handles the entire chat request workflow."""
         started = perf_counter()
         
-        # 1. Resolve or Onboard Model (if specific model requested)
+        # 1. Resolve a specifically requested model from the registry.
         models = self._registry.list_models()
         model_record = None
         
@@ -83,15 +87,7 @@ class ChatService:
                     break
                     
             if not model_record:
-                password = request.password or request.metadata.get("password")
-                if password == "dhruv":
-                    hf_repo = request.huggingface_id or request.model
-                    if not hf_repo:
-                        raise NotFoundError("Hugging Face repository ID must be provided for onboarding.")
-                    model_record = await self.onboard_model(hf_repo)
-                    models = self._registry.list_models()
-                else:
-                    raise NotFoundError(f"Requested model was not found in registry: {request.model}")
+                raise NotFoundError(f"Requested model was not found in registry: {request.model}")
 
         deployments = self._registry.list_deployments()
 
@@ -107,7 +103,7 @@ class ChatService:
                 RouteRequest(
                     capability=request.capability,
                     preferred_model_id=model_record.id if model_record else None,
-                    metadata={**request.metadata, "_registry": self._registry},
+                    metadata=request.metadata,
                 ),
                 models=models,
                 deployments=deployments,
@@ -115,12 +111,11 @@ class ChatService:
             )
             
             # Immediately reserve GPU to prevent subsequent concurrent requests from over-subscribing it
-            if route.requires_cold_start or route.requires_new_instance:
-                if self._gpu_tracker and route.deployment_id:
-                    # The GPU tracker's `allocate` safely overwrites if called multiple times for the same deployment ID
-                    model_for_alloc = next((m for m in models if m.id == route.model_id), None)
-                    if model_for_alloc:
-                        self._gpu_tracker.allocate(route.deployment_id, model_for_alloc.memory_requirement_gb)
+            if (route.requires_cold_start or route.requires_new_instance) and self._gpu_tracker and route.deployment_id:
+                # The GPU tracker's `allocate` safely overwrites if called multiple times for the same deployment ID
+                model_for_alloc = next((m for m in models if m.id == route.model_id), None)
+                if model_for_alloc:
+                    self._gpu_tracker.allocate(route.deployment_id, model_for_alloc.memory_requirement_gb)
         
         # ── Handle Eviction ──────────────────────────────────────────
         if route.evict_deployment_id:
@@ -155,6 +150,7 @@ class ChatService:
                         raise RoutingError(f"No running deployment available for capability: {request.capability}")
                     route.deployment_id = deployment.deployment_id
                     route.endpoint = deployment.endpoint
+                    route.reason = "Fallback to a ready deployment after activation failed"
                 else:
                     logger.info(
                         f"{'Cold start' if route.requires_cold_start else 'New instance'} "
@@ -184,8 +180,61 @@ class ChatService:
                             ) from cold_start_error
                         route.deployment_id = deployment.deployment_id
                         route.endpoint = deployment.endpoint
+                        route.reason = "Fallback to a ready deployment after activation failed"
 
 
+        if deployment is None or route.deployment_id is None:
+            from llm_platform.utils.errors import RoutingError
+
+            raise RoutingError("Routing did not resolve a concrete deployment.")
+
+        if deployment.model_id != model.id:
+            model = self._registry.get_model(deployment.model_id)
+            route.model_id = model.id
+
+        return await self._generate(request, deployment, model, route, started)
+
+    def active_requests(self, deployment_id: str) -> int:
+        """Return the requests currently tracked for a deployment in this worker."""
+        if self._concurrency_tracker is None:
+            return 0
+        return self._concurrency_tracker.get_active_requests(deployment_id)
+
+    async def chat_on_deployment(
+        self, deployment_id: str, request: ChatCompletionRequest, *, escalated_from: str | None = None
+    ) -> ChatCompletionResponse:
+        """Test a specific ready deployment without invoking scheduling or cold start."""
+        started = perf_counter()
+        deployment = self._registry.get_deployment(deployment_id)
+        model = self._registry.get_model(deployment.model_id)
+        lifecycle = self._registry.get_lifecycle(deployment_id)
+        if (
+            deployment.status != DeploymentStatus.READY
+            or model.status not in {ModelStatus.REGISTERED, ModelStatus.DEPLOYED}
+            or (lifecycle and lifecycle.state == LifecycleState.FAILED)
+        ):
+            raise ValidationError("The selected deployment is no longer ready.")
+        if request.capability not in model.capabilities:
+            raise ValidationError("The selected model does not support this capability.")
+        route = RouteDecision(
+            model_id=model.id,
+            deployment_id=deployment_id,
+            endpoint=deployment.endpoint,
+            capability=request.capability,
+            reason="Console escalation" if escalated_from else "Console deployment test",
+        )
+        return await self._generate(request, deployment, model, route, started, escalated_from=escalated_from)
+
+    async def _generate(
+        self,
+        request: ChatCompletionRequest,
+        deployment: DeploymentRecord,
+        model: ModelRecord,
+        route: RouteDecision,
+        started: float,
+        *,
+        escalated_from: str | None = None,
+    ) -> ChatCompletionResponse:
         # ── Lifecycle Touch ──────────────────────────────────────────
         lifecycle = self._registry.get_lifecycle(route.deployment_id)
         if lifecycle:
@@ -195,7 +244,6 @@ class ChatService:
             self._registry.upsert_lifecycle(new_record)
             
         # ── Generate with Inference Timing ───────────────────────────
-        import inspect
         from fastapi.concurrency import run_in_threadpool
 
         inference_start = perf_counter()
@@ -205,10 +253,21 @@ class ChatService:
             self._concurrency_tracker.increment(route.deployment_id)
             
         try:
-            if inspect.iscoroutinefunction(self._model_server.generate):
-                message = await self._model_server.generate(deployment, request)
-            else:
-                message = await run_in_threadpool(self._model_server.generate, deployment, request)
+            message = await run_in_threadpool(self._model_server.generate, deployment, request)
+        except Exception as error:
+            elapsed = (perf_counter() - started) * 1000
+            self._telemetry_provider.emit(TelemetryEvent(
+                request_id=request.request_id,
+                deployment_id=deployment.deployment_id,
+                model_name=model.name,
+                latency_ms=elapsed,
+                e2e_latency_ms=elapsed,
+                error=type(error).__name__,
+                timestamp=datetime.now(UTC),
+                metadata={"capability": str(request.capability), "reason": route.reason,
+                          "escalated_from": escalated_from},
+            ))
+            raise
         finally:
             if self._concurrency_tracker and route.deployment_id:
                 self._concurrency_tracker.decrement(route.deployment_id)
@@ -243,9 +302,11 @@ class ChatService:
                 itl_ms=itl_ms,
                 completion_tokens=completion_tokens,
                 speculative_decoding=bool(model.vllm_eagle_head),
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
                 metadata={
                     "capability": str(request.capability),
+                    "reason": route.reason,
+                    "escalated_from": escalated_from,
                     "inference_time_ms": inference_time_ms,
                     "cold_start": route.requires_cold_start,
                     "new_instance": route.requires_new_instance,
@@ -261,7 +322,7 @@ class ChatService:
             message=message,
         )
 
-    def _find_fallback_deployment(self, capability: str) -> "DeploymentRecord | None":
+    def _find_fallback_deployment(self, capability: str) -> DeploymentRecord | None:
         """Return any READY deployment whose model supports the given capability.
 
         Used when a cold start fails or the GPU is full: instead of erroring,
@@ -295,6 +356,7 @@ class ChatService:
 
         """Unload a deployment by stopping and removing its container."""
         import docker
+
         from llm_platform.schemas.enums import DeploymentStatus
         
         deployment = self._registry.get_deployment(deployment_id)
@@ -313,7 +375,7 @@ class ChatService:
         deployment.status = DeploymentStatus.UNLOADED
         self._registry.update_deployment(deployment)
 
-    async def onboard_model(self, hf_repo: str, eagle_head_repo: str | None = None) -> 'ModelRecord':
+    async def onboard_model(self, hf_repo: str, eagle_head_repo: str | None = None) -> ModelRecord:
         from llm_platform.utils.errors import ValidationError
         if not self._compatibility_checker:
             raise ValidationError("Compatibility checker is not configured on ChatService.")
@@ -325,8 +387,8 @@ class ChatService:
             )
             
         # Download main model weights asynchronously in thread pool
-        from huggingface_hub import snapshot_download
         from fastapi.concurrency import run_in_threadpool
+        from huggingface_hub import snapshot_download
         await run_in_threadpool(
             snapshot_download,
             repo_id=hf_repo,
@@ -384,9 +446,10 @@ class ChatService:
         model_record = self._registry.register_model(registration_request)
         
         # Register deployment as PENDING
-        from llm_platform.schemas.registry import DeploymentRecord
-        from llm_platform.schemas.enums import DeploymentStatus
         import uuid
+
+        from llm_platform.schemas.enums import DeploymentStatus
+        from llm_platform.schemas.registry import DeploymentRecord
         
         deployment_record = DeploymentRecord(
             deployment_id=str(uuid.uuid4()),
@@ -394,7 +457,7 @@ class ChatService:
             endpoint="http://localhost:pending",
             engine="vllm",
             status=DeploymentStatus.PENDING,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             metadata={}
         )
         self._registry.update_deployment(deployment_record)
@@ -403,16 +466,18 @@ class ChatService:
 
     async def deploy_vllm_container(
         self, 
-        model_record: 'ModelRecord', 
-        existing_deployment: 'DeploymentRecord | None'
-    ) -> 'DeploymentRecord':
+        model_record: ModelRecord,
+        existing_deployment: DeploymentRecord | None
+    ) -> DeploymentRecord:
         import socket
+        import uuid
+        from pathlib import Path
+
         import docker
         from fastapi.concurrency import run_in_threadpool
-        from pathlib import Path
+
         from llm_platform.schemas.enums import DeploymentStatus
         from llm_platform.schemas.registry import DeploymentRecord
-        import uuid
         
         async with _global_boot_lock:
             # Re-check DB inside lock in case a concurrent task just finished booting it
@@ -486,7 +551,9 @@ class ChatService:
                     # Fallback for models already registered in the DB without max_context_length
                     capped_len = 2048 if "tinyllama" in model_record.name.lower() else 4096
                     
-                command += f" --max-model-len {capped_len} --trust-remote-code"
+                command += f" --max-model-len {capped_len}"
+                if self._trust_remote_code:
+                    command += " --trust-remote-code"
                 
                 # EAGLE Speculative Decoding
                 if model_record.vllm_eagle_head:
@@ -529,17 +596,16 @@ class ChatService:
             try:
                 result = await run_in_threadpool(run_docker)
                 if isinstance(result, tuple):
-                    container, actual_port = result
+                    _, actual_port = result
                     if actual_port and actual_port != port:
                         self._reserved_ports.discard(port)
                         port = actual_port
                         self._reserved_ports.add(port)
-                else:
-                    container = result
                 
                 # Poll readiness health check
-                import httpx
                 import asyncio
+
+                import httpx
                 url = f"http://127.0.0.1:{port}/v1/models"
                 ready = False
                 async with httpx.AsyncClient() as client:
@@ -580,7 +646,7 @@ class ChatService:
                 endpoint=endpoint,
                 engine="vllm",
                 status=DeploymentStatus.READY,
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
                 metadata={
                     "port": port, 
                     "container_name": container_name,
@@ -600,24 +666,12 @@ class ChatService:
         the scale-to-zero lifecycle worker and GPU eviction.
         """
         import uuid
-        from llm_platform.schemas.registry import DeploymentRecord
+
         from llm_platform.schemas.enums import DeploymentStatus
+        from llm_platform.schemas.registry import DeploymentRecord
         
         logger.info(f"Pre-warming baseline models for capabilities: {capabilities}")
         models = self._registry.list_models()
-        
-        # CLEAR old ghost deployments from previous runs so router doesn't hit dead ports
-        try:
-            repo = getattr(self._registry, "_deployment_repository", None)
-            if repo and hasattr(repo, "_session_factory"):
-                from sqlalchemy import delete
-                from llm_platform.database.models import DeploymentTable, LifecycleTable
-                with repo._session_factory() as session:
-                    session.execute(delete(LifecycleTable))
-                    session.execute(delete(DeploymentTable))
-                    session.commit()
-        except Exception as e:
-            logger.error(f"Failed to clear ghost deployments: {e}")
         
         for capability in capabilities:
             # Find the best model for this capability

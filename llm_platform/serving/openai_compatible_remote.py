@@ -7,15 +7,21 @@ server adapters while keeping all HTTP logic in one place.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
 
 from llm_platform.interfaces.model_server import IModelServer
 from llm_platform.schemas.config import OpenAICompatibleBackendConfig
+from llm_platform.schemas.enums import DeploymentStatus
 from llm_platform.schemas.gateway import ChatCompletionRequest
-from llm_platform.schemas.registry import DeploymentCreateRequest, DeploymentRecord, ModelRecord
-from llm_platform.utils.errors import NotFoundError, ValidationError
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    DeploymentRecord,
+    ModelRecord,
+)
+from llm_platform.utils.errors import BackendError, NotFoundError, ValidationError
 
 
 class OpenAICompatibleRemoteModelServer(IModelServer):
@@ -48,7 +54,7 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
             model_id=model.id,
             endpoint=request.endpoint,
             engine=request.engine or model.engine,
-            status="ready",
+            status=DeploymentStatus.READY,
             metadata={
                 **request.metadata,
                 "base_url": base_url,
@@ -76,7 +82,17 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
         remote_model_name = deployment.metadata.get("remote_model_name")
         if not base_url or not remote_model_name:
             raise NotFoundError("Remote deployment is missing `base_url` or `remote_model_name` metadata.")
+        backend_payload = request.metadata.get("backend_payload", {})
+        if not isinstance(backend_payload, dict):
+            raise ValidationError("metadata.backend_payload must be an object.")
+        reserved = {"model", "messages", "stream", "max_tokens", "temperature"}
+        if reserved.intersection(backend_payload):
+            raise ValidationError(
+                "metadata.backend_payload cannot override model, messages, stream, max_tokens, or temperature."
+            )
+
         payload: dict[str, Any] = {
+            **backend_payload,
             "model": remote_model_name,
             "messages": [message.model_dump() for message in request.messages],
             "stream": request.stream,
@@ -85,18 +101,26 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
             payload["max_tokens"] = request.max_tokens
         if request.temperature is not None:
             payload["temperature"] = request.temperature
-        payload.update(request.metadata.get("backend_payload", {}))
+        try:
+            with self._client(base_url) as client:
+                response = client.post(self._config.chat_completions_path, json=payload)
+        except httpx.HTTPError as error:
+            raise BackendError(f"Unable to reach {self.backend_name} backend.") from error
 
-        with self._client(base_url) as client:
-            response = client.post(self._config.chat_completions_path, json=payload)
-            if not response.is_success:
+        if response.status_code >= 500 or response.status_code in {408, 429}:
+            raise BackendError(f"{self.backend_name} backend returned HTTP {response.status_code}.")
+        if not response.is_success:
+            error_msg = response.text
+            try:
+                error_body = response.json()
+                error_msg = error_body.get("message") or error_body.get("error", {}).get("message") or response.text
+            except (json.JSONDecodeError, TypeError, AttributeError):
                 error_msg = response.text
-                try:
-                    error_msg = response.json().get("message", response.text)
-                except Exception:
-                    pass
-                raise ValidationError(f"Backend rejected request: {error_msg}")
+            raise ValidationError(f"Backend rejected request: {error_msg}")
+        try:
             body = response.json()
+        except json.JSONDecodeError as error:
+            raise BackendError(f"Invalid JSON response from {self.backend_name}.") from error
         try:
             return str(body["choices"][0]["message"]["content"]).strip()
         except (KeyError, IndexError, TypeError) as error:
@@ -104,9 +128,12 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
 
     def _check_health(self, base_url: str) -> None:
         """Check remote backend health."""
-        with self._client(base_url) as client:
-            response = client.get(self._config.health_path)
-            response.raise_for_status()
+        try:
+            with self._client(base_url) as client:
+                response = client.get(self._config.health_path)
+                response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise BackendError(f"{self.backend_name} health check failed.") from error
 
     def _resolve_base_url(self, request: DeploymentCreateRequest) -> str:
         """Resolve the remote API base URL from request or config."""
@@ -128,8 +155,11 @@ class OpenAICompatibleRemoteModelServer(IModelServer):
 
     def _client(self, base_url: str) -> httpx.Client:
         """Create an HTTP client for the remote backend."""
+        headers = {}
+        if self._config.api_key:
+            headers["Authorization"] = f"Bearer {self._config.api_key}"
         return httpx.Client(
             base_url=base_url,
             timeout=self._config.request_timeout_seconds,
-            headers={"Authorization": f"Bearer {self._config.api_key}"},
+            headers=headers,
         )
