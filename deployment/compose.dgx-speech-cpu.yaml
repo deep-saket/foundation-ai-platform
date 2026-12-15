@@ -1,0 +1,41 @@
+# Apply after both Gemma and the optional baseline speech overlay.
+services:
+  gateway:
+    depends_on:
+      speech-cpu:
+        condition: service_healthy
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000"]'
+    volumes:
+      - ./register_dgx_speech_cpu.py:/app/register_dgx_speech_cpu.py:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python register_dgx_gemma.py
+        python register_dgx_speech.py
+        python register_dgx_speech_cpu.py
+        exec uvicorn llm_platform.gateway.app:create_default_app --factory --host 0.0.0.0 --port 8000 --ws-max-size 24000 --ws-max-queue 8 --ws-per-message-deflate false
+
+  speech-cpu:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.speech-cpu
+    restart: unless-stopped
+    cpus: 4
+    mem_limit: 5g
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '2'
+    volumes:
+      - speech-cpu-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+
+volumes:
+  speech-cpu-weights:

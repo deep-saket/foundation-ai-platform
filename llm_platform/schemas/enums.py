@@ -14,6 +14,15 @@ class Capability(StrEnum):
     EMBEDDING = "embedding"
     EVALUATION = "evaluation"
     CLASSIFICATION = "classification"
+    VOICE_ACTIVITY_DETECTION = "voice_activity_detection"
+    TRANSCRIPTION = "transcription"
+    STREAMING_VAD = "streaming_vad"
+    STREAMING_ASR = "streaming_asr"
+    TURN_COMPLETION = "turn_completion"
+    TURN_PROJECTION = "turn_projection"
+    STREAMING_TTS = "streaming_tts"
+    LOW_LATENCY_TTS = "low_latency_tts"
+    FULL_DUPLEX_SPEECH = "full_duplex_speech"
 
 
 class ModelStatus(StrEnum):
@@ -45,3 +54,4 @@ class EngineType(StrEnum):
     TGI = "tgi"
     NIM = "nim"
     EXTERNAL_API = "external-api"
+    SPEECH_HTTP = "speech-http"

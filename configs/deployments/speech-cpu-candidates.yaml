@@ -1,0 +1,22 @@
+models:
+  - name: FireRedVAD
+    version: 7990aaccc6b7aec1e527743bd30201f2c4a03b8c
+    family: firered
+    adapter: firered
+    source: FireRedTeam/FireRedVAD
+    threshold: 0.4
+  - name: TEN-VAD
+    version: "1.0.6.10"
+    family: ten
+    adapter: ten
+    threshold: 0.5
+  - name: Kyutai Pocket TTS
+    version: "4.0.1"
+    family: pocket-tts
+    adapter: pocket
+    voice: alba
+  - name: LiveKit Turn Detector v1.1-mini
+    version: "0.3.2"
+    family: livekit
+    adapter: livekit
+    threshold: 0.2

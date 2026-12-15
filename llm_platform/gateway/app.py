@@ -15,7 +15,9 @@ from fastapi.responses import JSONResponse
 
 from llm_platform.bootstrap import PlatformApplication, PlatformApplicationBuilder
 from llm_platform.gateway.console import mount_console
+from llm_platform.gateway.realtime_speech import router as realtime_speech_router
 from llm_platform.gateway.routes import router, v1_router
+from llm_platform.gateway.speech import router as speech_router
 from llm_platform.services.lifecycle_worker import run_lifecycle_loop
 
 logger = logging.getLogger(__name__)
@@ -76,7 +78,9 @@ def create_app(platform_application: PlatformApplication) -> FastAPI:
     @app.middleware("http")
     async def authenticate(request: Request, call_next):  # type: ignore[no-untyped-def]
         expected = os.getenv(platform_application.config.gateway.api_key_env)
-        public = request.url.path in {"/health", "/v1/health", "/ui", "/ui/", "/ui/app.js", "/ui/style.css"}
+        public = request.url.path in {
+            "/health", "/v1/health", "/ui", "/ui/", "/ui/app.js", "/ui/style.css", "/ui/speech-capture.js",
+        }
         if expected and not public:
             supplied = request.headers.get("authorization", "")
             if not hmac.compare_digest(supplied, f"Bearer {expected}"):
@@ -84,8 +88,11 @@ def create_app(platform_application: PlatformApplication) -> FastAPI:
         return await call_next(request)
 
     app.state.platform_application = platform_application
+    app.state.realtime_sessions = 0
     app.include_router(router)
     app.include_router(v1_router)
+    app.include_router(speech_router)
+    app.include_router(realtime_speech_router)
     mount_console(app)
     return app
 

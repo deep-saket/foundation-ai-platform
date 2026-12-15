@@ -1,0 +1,7 @@
+vad_name: silero-vad-v6
+vad_version: "faster-whisper-1.2.1"
+vad_threshold: 0.5
+asr_name: Systran/faster-whisper-base.en
+asr_revision: 3d3d5dee26484f91867d81cb899cfcf72b96be6c
+asr_language: en
+cpu_threads: 4

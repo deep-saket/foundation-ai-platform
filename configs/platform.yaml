@@ -26,6 +26,7 @@ serving:
   implementation: vllm
   default_engine: vllm
   supported_engines:
+    - speech-http
     - vllm
     - tgi
     - huggingface-transformers

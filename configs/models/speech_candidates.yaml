@@ -1,0 +1,65 @@
+groups:
+  - name: Voice activity detection
+    capabilities: [voice_activity_detection, streaming_vad]
+    primary: FireRedVAD
+    alternative: TEN-VAD
+    primary_source: https://huggingface.co/FireRedTeam/FireRedVAD
+    alternative_source: https://github.com/TEN-framework/ten-vad
+    primary_note: CPU adapter for clip and streaming VAD
+    alternative_note: CPU adapter for clip and streaming VAD; review upstream use restrictions
+  - name: Streaming ASR
+    capabilities: [streaming_asr]
+    primary: NVIDIA Nemotron Speech Streaming 0.6B
+    alternative: Voxtral Mini 4B Realtime
+    primary_source: https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b
+    alternative_source: https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602
+    primary_note: CPU NeMo-Speech.cpp adapter for clip and realtime transcription
+    alternative_note: CUDA vLLM Realtime adapter; independent of Gemma
+  - name: Next-generation ASR
+    capabilities: [transcription, streaming_asr]
+    primary: Nemotron Labs Unified ASR 0.6B
+    alternative: Parakeet Unified English 0.6B
+    primary_source: https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b
+    alternative_source: https://huggingface.co/nvidia/parakeet-unified-en-0.6b
+    primary_note: NeMo CPU clip and buffered RNN-T streaming with checkpoint language prompts
+    alternative_note: English-only NeMo CPU clip and buffered RNN-T streaming
+  - name: Multimodal turn completion
+    capabilities: [turn_completion]
+    primary: LiveKit Turn Detector v1.1-mini
+    alternative: Easy Turn
+    primary_source: https://github.com/livekit/eot-bench
+    alternative_source: https://github.com/ASLP-lab/Easy-Turn
+    primary_note: Local CPU acoustic turn scoring
+    alternative_note: Optional WeNet worker classifies the completed audio window into four turn states
+  - name: Continuous turn-taking and interruptions
+    capabilities: [turn_projection]
+    primary: Voice Activity Projection (VAP)
+    alternative: Kyutai semantic VAD
+    primary_source: https://github.com/ErikEkstedt/VoiceActivityProjection
+    alternative_source: https://github.com/kyutai-labs/delayed-streams-modeling
+    primary_note: Single-microphone MaAI model; hold and yield signals without an assistant reference track
+    alternative_note: CUDA semantic pause head emits hold or yield signals
+  - name: Streaming text-to-speech
+    capabilities: [streaming_tts]
+    primary: CosyVoice 3
+    alternative: MOSS-TTS-Realtime
+    primary_source: https://github.com/FunAudioLLM/CosyVoice
+    alternative_source: https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Realtime
+    primary_note: Optional vLLM-Omni PCM bridge using an operator-configured voice reference
+    alternative_note: Optional native synthesis session and PCM codec bridge
+  - name: Low-latency speech synthesis
+    capabilities: [low_latency_tts]
+    primary: Kyutai Pocket TTS
+    alternative: Qwen3-TTS
+    primary_source: https://github.com/kyutai-labs/pocket-tts
+    alternative_source: https://github.com/QwenLM/Qwen3-TTS
+    primary_note: CPU streaming audio with the configured built-in voice
+    alternative_note: CUDA adapter for 0.6B CustomVoice with a built-in voice preset
+  - name: Full-duplex conversation
+    capabilities: [full_duplex_speech]
+    primary: NVIDIA PersonaPlex
+    alternative: Moshi
+    primary_source: https://huggingface.co/nvidia/personaplex-7b-v1
+    alternative_source: https://github.com/kyutai-labs/moshi
+    primary_note: Optional conditioned duplex worker; gated NVIDIA weights need authorized access
+    alternative_note: Native Mimi PCM bridge with one active conversation per worker

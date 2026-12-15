@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Foundation | Model Console</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=unified-speech">
+  <script src="app.js?v=unified-speech" defer></script>
 </head>
 <body>
   <aside class="rail">
@@ -14,6 +14,7 @@
       <a href="#fleet" data-view="fleet"><span aria-hidden="true">01</span> Deployments</a>
       <a href="#playground" data-view="playground"><span aria-hidden="true">02</span> Playground</a>
       <a href="#escalation" data-view="escalation"><span aria-hidden="true">03</span> Escalation Lab</a>
+      <a href="#speech" data-view="speech"><span aria-hidden="true">04</span> Speech Lab</a>
     </nav>
     <div class="rail-footer"><span class="status-dot" id="connection-dot"></span><span id="connection">Connecting</span></div>
   </aside>
@@ -36,6 +37,7 @@
           <div class="actions filters"><label class="sr-only" for="search">Find a model</label><input id="search" placeholder="Find a model">
             <label class="sr-only" for="state-filter">Deployment state</label>
             <select id="state-filter"><option value="all">All states</option><option value="ready">Ready</option><option value="pending">Pending</option><option value="unloaded">Unloaded</option><option value="failed">Failed</option><option value="registered">Registered only</option></select>
+            <label class="sr-only" for="action-filter">Filter by action</label><select id="action-filter"><option value="all">All actions</option></select>
           </div>
         </div>
         <div class="table-wrap"><table><thead><tr><th>Model / deployment</th><th>State</th><th>Capabilities</th><th>Inputs / outputs</th><th>In flight</th><th>Action</th></tr></thead><tbody id="inventory"></tbody></table></div>
@@ -97,6 +99,57 @@
         <div id="event-stats" class="analysis-stats"></div>
         <div id="latency-chart" class="latency-chart" aria-label="Recent request latency chart"></div>
         <div class="table-wrap"><table><thead><tr><th>Time</th><th>Model</th><th>Capability / inputs</th><th>Routing decision</th><th>Latency</th></tr></thead><tbody id="events"></tbody></table></div>
+      </div>
+    </section>
+    <section id="speech" aria-labelledby="speech-title" hidden>
+      <div class="intro"><p class="eyebrow">Audio inference</p><h1 id="speech-title">Speech Lab</h1><p>Choose a model and action, then send one input or open a streaming session.</p></div>
+      <div class="panel lab speech-selection">
+        <div class="fields"><label>Deployment<select id="speech-model" disabled></select></label>
+          <label>Action<select id="speech-operation" disabled></select></label></div>
+      </div>
+      <div class="actions speech-workspace-switch" role="group" aria-label="Speech Lab mode">
+        <button id="speech-workspace-toggle" type="button" aria-controls="speech-workspace" aria-pressed="true">Single input</button>
+        <button id="realtime-workspace-toggle" type="button" aria-controls="realtime-workspace" aria-pressed="false">Streaming input</button>
+      </div>
+      <div id="speech-workspace">
+        <div class="panel lab">
+          <div class="panel-head"><div><h2>Single input</h2><p>Submit one clip or one text prompt. The console ends the input for you.</p></div></div>
+          <form id="speech-form" class="lab-form">
+            <div id="speech-clip-input">
+              <label class="attachment">Attach a WAV clip<input type="file" id="speech-attachment" disabled></label>
+              <div class="voice-controls"><button type="button" id="speech-record" disabled>Record voice</button><span id="speech-voice-status" role="status"></span></div>
+              <div id="speech-preview" class="attachment-preview" aria-live="polite"></div>
+            </div>
+            <label id="speech-text-box" hidden>Text input<textarea id="speech-text" rows="2" maxlength="2048"></textarea></label>
+            <div class="actions"><span id="speech-hint"></span><button id="run-speech" type="submit" class="primary" disabled>Run</button><button id="speech-single-stop" type="button" hidden>Cancel</button></div>
+          </form>
+        </div>
+      </div>
+      <div class="panel lab" id="realtime-workspace" hidden>
+        <div class="panel-head"><div><h2>Realtime session</h2><p>Connect to a Ready worker to test live audio, transcripts, or turn signals.</p></div></div>
+        <form id="realtime-form" class="lab-form">
+          <p id="realtime-status" role="status">Waiting for gateway.</p>
+          <p id="realtime-hint"></p>
+          <div class="actions">
+            <button class="primary" id="realtime-start" type="submit" disabled>Start session</button>
+            <button id="realtime-mic" type="button" disabled>Start microphone</button>
+            <button id="realtime-end" type="button" disabled>End input</button>
+            <button id="realtime-interrupt" type="button" disabled>Interrupt</button>
+            <button id="realtime-stop" type="button" disabled>Disconnect</button>
+          </div>
+          <label id="realtime-text-box" hidden>Text input<textarea id="realtime-text" rows="2" maxlength="2048"></textarea></label>
+          <div><button id="realtime-send" type="button" hidden disabled>Send text</button></div>
+        </form>
+      </div>
+      <div class="panel inspector speech-output">
+        <h2>Results</h2>
+        <div id="speech-result" aria-live="polite"><p class="empty">Run an action to see its results.</p></div>
+        <span id="speech-session-status" role="status"></span>
+        <details><summary>Response JSON / events</summary><pre id="realtime-events" aria-label="Recent speech events">No response yet.</pre></details>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div><h2>Candidate catalog</h2><p>Select a Ready model to open its matching test. Undeployed models cannot be selected.</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Component</th><th>Primary candidate</th><th>Research alternative</th></tr></thead><tbody id="speech-candidates"></tbody></table></div>
       </div>
     </section>
   </main>

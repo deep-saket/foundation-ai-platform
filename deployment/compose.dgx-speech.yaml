@@ -1,0 +1,38 @@
+# Apply as an overlay after the base Gemma Compose file.
+services:
+  gateway:
+    depends_on:
+      speech:
+        condition: service_healthy
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__BASE_URL: http://speech:8000
+    volumes:
+      - ./register_dgx_speech.py:/app/register_dgx_speech.py:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python register_dgx_gemma.py
+        python register_dgx_speech.py
+        exec uvicorn llm_platform.gateway.app:create_default_app --factory --host 0.0.0.0 --port 8000 --ws-max-size 24000 --ws-max-queue 8 --ws-per-message-deflate false
+
+  speech:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.speech
+    restart: unless-stopped
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '60'
+    volumes:
+      - speech-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+
+volumes:
+  speech-weights:

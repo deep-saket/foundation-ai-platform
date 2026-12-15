@@ -1,8 +1,10 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { key: "", models: [], deployments: [], events: [], messages: [], sending: false, running: false, refreshing: false };
-const views = ["fleet", "playground", "escalation"];
+const state = { key: "", models: [], deployments: [], events: [], messages: [], sending: false, running: false, speaking: false, refreshing: false, speechCatalog: null };
+const views = ["fleet", "playground", "escalation", "speech"];
+const mediaViews = { chat: "playground", lab: "escalation", speech: "speech" };
+const submitButtons = { chat: "send", lab: "run-lab", speech: "run-speech" };
 const view = () => views.includes(location.hash.slice(1)) ? location.hash.slice(1) : "fleet";
 
 function node(tag, text, className) {
@@ -35,13 +37,14 @@ function showView() {
     if (item.dataset.view === view()) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   }
-  for (const [scope, name] of [["chat", "playground"], ["lab", "escalation"]]) {
+  for (const [scope, name] of Object.entries(mediaViews)) {
     if (view() !== name && voice[scope]) {
       cancelVoice(scope);
       refreshVoiceControls(scope);
     }
   }
   stopReading();
+  if (view() !== "speech" && realtime) disconnectRealtime();
 }
 
 const modelOf = (deployment) => state.models.find((model) => model.id === deployment?.model_id);
@@ -51,6 +54,65 @@ const ready = () => state.deployments.filter((deployment) => {
   return deployment.status === "ready" && deployment.lifecycle !== "FAILED" &&
     ["registered", "deployed"].includes(model?.status) && model.capabilities.length > 0;
 });
+const speechEngine = "speech-http";
+const chatReady = () => ready().filter((deployment) => deployment.engine !== speechEngine);
+const speechActions = {
+  voice_activity_detection: { label: "Voice activity detection", clip: "voice_activity_detection", stream: "streaming_vad", endpoint: "/v1/audio/vad" },
+  transcription: { label: "Speech to text", clip: "transcription", stream: "streaming_asr", endpoint: "/v1/audio/transcriptions" },
+  turn_completion: { label: "Turn completion", stream: "turn_completion" },
+  turn_projection: { label: "Turn projection", stream: "turn_projection" },
+  streaming_tts: { label: "Speech synthesis", stream: "streaming_tts" },
+  low_latency_tts: { label: "Low-latency speech synthesis", stream: "low_latency_tts" },
+  full_duplex_speech: { label: "Speech-to-speech", stream: "full_duplex_speech" },
+};
+const actionFor = (capability) => Object.keys(speechActions).find((key) =>
+  speechActions[key].clip === capability || speechActions[key].stream === capability) || capability;
+const actionLabel = (action) => Object.hasOwn(speechActions, action) ? speechActions[action].label : action.replaceAll("_", " ");
+const modelActions = (model) => [...new Set((model?.capabilities || []).map(actionFor))];
+const labDeployment = () => find($("speech-model").value);
+
+function speechRoutes(deployment, action) {
+  const spec = Object.hasOwn(speechActions, action) ? speechActions[action] : {};
+  const caps = modelOf(deployment)?.capabilities || [];
+  const clip = caps.includes(spec.clip) ? spec.endpoint : null;
+  const profile = caps.includes(spec.stream) ? state.speechCatalog?.realtime[spec.stream] : null;
+  // A one-shot session needs only the audio or text the deployed adapter actually consumes.
+  const input = clip || profile?.inputs.includes("audio") ? "audio" : profile?.inputs.includes("text") ? "text" : null;
+  return { clip, profile, input, capability: spec.stream };
+}
+
+function selectSpeechPanel(panel) {
+  if (state.speaking || realtime || $(`${panel}-workspace-toggle`).disabled) return;
+  if (panel === "realtime" && voice.speech) {
+    cancelVoice("speech");
+  }
+  showSpeechPanel(panel);
+  updateSpeechControls();
+  updateRealtimeControls();
+}
+
+function showSpeechPanel(panel) {
+  for (const name of ["speech", "realtime"]) {
+    const active = panel === name;
+    $(`${name}-workspace`).hidden = !active;
+    $(`${name}-workspace-toggle`).setAttribute("aria-pressed", String(active));
+  }
+}
+
+function openSpeech(action, deploymentId) {
+  if (!action || state.speaking || realtime || !ready().includes(find(deploymentId))) return;
+  const deployment = $("speech-model");
+  deployment.value = deploymentId;
+  updateSpeechControls(action);
+  if (!$("speech-workspace-toggle").disabled) showSpeechPanel("speech");
+  updateRealtimeControls();
+  location.hash = "speech";
+  requestAnimationFrame(() => {
+    if (view() !== "speech" || deployment.closest("[hidden]")) return;
+    deployment.focus({ preventScroll: true });
+    deployment.closest(".panel").scrollIntoView({ block: "start" });
+  });
+}
 const short = (id) => id ? id.slice(0, 8) : "—";
 const ms = (value) => Number.isFinite(value) ? `${Math.round(value).toLocaleString()} ms` : "—";
 const labelOf = (deployment) => deployment ? `${modelOf(deployment)?.name || "Unknown model"} · ${short(deployment.deployment_id)}` : "Unavailable deployment";
@@ -65,8 +127,8 @@ const mediaTypes = {
   image: ["image/png", "image/jpeg"],
   audio: ["audio/wav", "audio/x-wav", "audio/wave"],
 };
-const attachments = { chat: null, lab: null };
-const voice = { chat: null, lab: null };
+const attachments = { chat: null, lab: null, speech: null };
+const voice = { chat: null, lab: null, speech: null };
 let reading = null;
 const recordLimitMs = 29_000;
 const spokenPrompt = "Respond to the user's spoken message.";
@@ -109,7 +171,10 @@ function dataUrl(blob) {
 function showAttachment(scope, part, label) {
   const remove = node("button", "Remove attachment");
   remove.type = "button";
-  remove.addEventListener("click", () => resetAttachment(scope));
+  remove.addEventListener("click", () => {
+    resetAttachment(scope);
+    if (scope === "speech") updateSpeechControls();
+  });
   $(`${scope}-preview`).replaceChildren(mediaPreview(part), node("span", label), remove);
 }
 
@@ -140,12 +205,13 @@ function showVoiceControls(scope, allowed, locked) {
   }[active.phase] : allowed && !canRecord() ? "Microphone requires a supported browser on localhost or HTTPS. Upload a WAV instead."
     : allowed && scope === "chat" && state.messages.some((message) => hasPart(message, "audio_url"))
       ? "A new attachment replaces older audio in model context." : "";
-  $(scope === "chat" ? "send" : "run-lab").disabled ||= Boolean(active);
+  $(submitButtons[scope]).disabled ||= Boolean(active);
 }
 
 function refreshVoiceControls(scope) {
   if (scope === "chat") updateChatControls();
-  else updateLabControls();
+  else if (scope === "lab") updateLabControls();
+  else updateSpeechControls();
 }
 
 async function toggleVoice(scope) {
@@ -221,8 +287,9 @@ function resetAttachment(scope) {
 
 function configureAttachment(scope, deployments, locked) {
   const control = $(`${scope}-attachment`);
-  const allowed = Object.keys(mediaTypes).filter((modality) =>
-    deployments.length && deployments.every((deployment) => supportsAttachment(deployment, modality)));
+  const allowed = scope === "speech" ? (deployments.length ? ["audio"] : []) :
+    Object.keys(mediaTypes).filter((modality) =>
+      deployments.length && deployments.every((deployment) => supportsAttachment(deployment, modality)));
   control.accept = allowed.flatMap((modality) => mediaTypes[modality]).join(",");
   const selected = attachments[scope];
   if (selected && !allowed.includes(selected.modality)) resetAttachment(scope);
@@ -240,11 +307,12 @@ function mediaPreview(part) {
   return preview;
 }
 
-for (const scope of ["chat", "lab"]) {
+for (const scope of Object.keys(mediaViews)) {
   const input = $(`${scope}-attachment`);
   $(`${scope}-record`).addEventListener("click", () => void toggleVoice(scope));
   input.addEventListener("change", () => {
     attachments[scope] = null;
+    if (scope === "speech") updateSpeechControls();
     const output = $(`${scope}-preview`);
     output.replaceChildren();
     const file = input.files[0];
@@ -263,8 +331,13 @@ for (const scope of ["chat", "lab"]) {
       const part = { type, [type]: { url: reader.result } };
       attachments[scope] = { modality, part };
       showAttachment(scope, part, file.name);
+      if (scope === "speech") updateSpeechControls();
     });
-    reader.addEventListener("error", () => { resetAttachment(scope); notice("Could not read the selected file."); });
+    reader.addEventListener("error", () => {
+      resetAttachment(scope);
+      if (scope === "speech") updateSpeechControls();
+      notice("Could not read the selected file.");
+    });
     reader.readAsDataURL(file);
   });
 }
@@ -304,9 +377,14 @@ function displayRequest(body) {
 
 function options(select, list, empty) {
   const previous = select.value;
-  select.replaceChildren(...(list.length ? list : [["", empty]]).map(([value, label]) => new Option(label, value)));
-  if (list.some(([value]) => value === previous)) select.value = previous;
-  select.disabled = !list.length;
+  select.replaceChildren(...(list.length ? list : [["", empty, true]]).map(([value, label, disabled]) => {
+    const option = new Option(label, value);
+    option.disabled = Boolean(disabled);
+    return option;
+  }));
+  const enabled = list.filter(([, , disabled]) => !disabled);
+  select.value = enabled.some(([value]) => value === previous) ? previous : enabled[0]?.[0] ?? "";
+  select.disabled = !enabled.length;
 }
 
 function stat(label, value) {
@@ -332,10 +410,15 @@ function renderFleet() {
     stat("In-flight requests", active.reduce((total, deployment) => total + deployment.in_flight, 0)),
   );
   const filter = $("state-filter").value;
+  const actions = [...new Set(state.models.flatMap(modelActions))].sort((a, b) => actionLabel(a).localeCompare(actionLabel(b)));
+  options($("action-filter"), [["all", "All actions"], ...actions.map((action) => [action, actionLabel(action)])]);
+  const actionFilter = $("action-filter").value;
   const search = $("search").value.trim().toLowerCase();
   const tbody = $("inventory");
   tbody.replaceChildren();
   for (const model of state.models) {
+    const supported = modelActions(model);
+    if (actionFilter !== "all" && !supported.includes(actionFilter)) continue;
     if (!`${model.name} ${model.family} ${model.engine} ${model.capabilities.join(" ")}`.toLowerCase().includes(search)) continue;
     const deployments = state.deployments.filter((deployment) => deployment.model_id === model.id);
     for (const deployment of deployments.length ? deployments : [null]) {
@@ -344,19 +427,28 @@ function renderFleet() {
       const row = tbody.insertRow();
       row.insertCell().append(node("strong", model.name), node("span", `${model.engine} / ${short(model.version)} / ${short(deployment?.deployment_id)}`, "subline"));
       row.insertCell().append(node("span", [status, deployment?.lifecycle].filter(Boolean).join(" · "), `pill ${status}`));
-      row.insertCell().textContent = model.capabilities.join(", ") || "—";
+      row.insertCell().textContent = supported.map(actionLabel).join(", ") || "—";
       row.insertCell().textContent = deployment
         ? `${inputsOf(deployment).join(", ")} → ${(deployment.modalities?.outputs || ["text"]).join(", ")}` : "—";
       row.insertCell().textContent = deployment ? deployment.in_flight : "—";
       const action = row.insertCell();
       if (active.includes(deployment)) {
-        const button = node("button", "Try model");
+        const speech = deployment.engine === speechEngine;
+        const button = node("button", speech ? "Try speech model" : "Try model");
+        const speechAction = (actionFilter === "all" ? supported : [actionFilter]).find((key) => speechRoutes(deployment, key).input);
         button.type = "button";
+        if (speech) button.disabled = !speechAction || state.speaking || Boolean(realtime);
+        if (speech && speechAction) button.dataset.readySpeech = "";
         button.addEventListener("click", () => {
+          if (speech) {
+            openSpeech(speechAction, deployment.deployment_id);
+            return;
+          }
           if (state.sending) return;
           if ($("chat-model").value !== deployment.deployment_id) clearChat();
           $("chat-model").value = deployment.deployment_id;
           updateChatControls();
+          if (actionFilter !== "all" && model.capabilities.includes(actionFilter)) $("chat-capability").value = actionFilter;
           location.hash = "playground";
         });
         action.append(button);
@@ -369,9 +461,10 @@ function renderFleet() {
 
 function updateChatControls() {
   const deployment = find($("chat-model").value);
-  const available = ready().includes(deployment);
+  const deployments = chatReady();
+  const available = deployments.includes(deployment);
   options($("chat-capability"), (modelOf(deployment)?.capabilities || []).map((capability) => [capability, capability]), "No capability");
-  $("chat-model").disabled = state.sending || !ready().length;
+  $("chat-model").disabled = state.sending || !deployments.length;
   $("chat-capability").disabled = state.sending || !available;
   $("send").disabled = !available || state.sending;
   $("clear-chat").disabled = state.sending;
@@ -387,7 +480,7 @@ function updateChatControls() {
 
 function updateLabControls() {
   const primary = find($("lab-primary").value);
-  const models = ready();
+  const models = chatReady();
   const capabilities = modelOf(primary)?.capabilities || [];
   const secondary = models.filter((deployment) => deployment !== primary && modelOf(deployment).capabilities.some((capability) => capabilities.includes(capability)));
   options($("lab-secondary"), secondary.map((deployment) => [deployment.deployment_id, labelOf(deployment)]), "No compatible secondary");
@@ -407,15 +500,46 @@ function updateLabControls() {
   configureAttachment("lab", mode === "single" ? [primary] : [primary, find($("lab-secondary").value)], state.running);
 }
 
+function updateSpeechControls(preferredAction) {
+  const operation = $("speech-operation");
+  const locked = state.speaking || Boolean(realtime);
+  const deployment = labDeployment();
+  if (!locked) {
+    const actions = modelActions(modelOf(deployment)).map((action) => [action, actionLabel(action), !speechRoutes(deployment, action).input]);
+    options(operation, actions, "No supported actions");
+    if (typeof preferredAction === "string" && actions.some(([key, , disabled]) => key === preferredAction && !disabled)) {
+      operation.value = preferredAction;
+    }
+  }
+  const routes = speechRoutes(deployment, operation.value);
+  if (!locked && !routes.profile) showSpeechPanel("speech");
+  const clip = routes.input === "audio";
+  $("speech-model").disabled = locked || !ready().some((item) => item.engine === speechEngine);
+  operation.disabled = locked || !routes.input;
+  $("speech-clip-input").hidden = !clip;
+  $("speech-text-box").hidden = routes.input !== "text";
+  $("speech-text").disabled = locked;
+  $("speech-single-stop").hidden = !realtime?.single;
+  configureAttachment("speech", clip ? [deployment] : [], locked);
+  $("run-speech").disabled = locked || Boolean(voice.speech) || !(clip ? attachments.speech : routes.input === "text" && $("speech-text").value.trim());
+  $("speech-hint").textContent = !routes.input ? "Select a Ready deployment and supported action." :
+    !routes.profile ? "This deployment handles single input only." : clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize.";
+  syncSpeechActions();
+}
+
 function refreshSelectors() {
-  const deployments = ready().map((deployment) => [deployment.deployment_id, labelOf(deployment)]);
+  const deployments = chatReady().map((deployment) => [deployment.deployment_id, labelOf(deployment)]);
   const previous = $("chat-model").value;
   options($("chat-model"), deployments, "No ready deployments");
   if (previous && previous !== $("chat-model").value) clearChat();
   options($("lab-primary"), deployments, "No ready deployments");
   options($("event-model"), [["all", "All models"], ...[...new Set(state.events.map((event) => event.model_name))].sort().map((name) => [name, name])]);
+  if (!realtime && !state.speaking) options($("speech-model"), ready().filter((deployment) => deployment.engine === speechEngine)
+    .map((deployment) => [deployment.deployment_id, labelOf(deployment)]), "No Ready speech deployments");
   updateChatControls();
   updateLabControls();
+  updateSpeechControls();
+  updateRealtimeControls();
 }
 
 const escalated = (event) => Boolean(event.escalated_from || /^fallback\b/i.test(event.reason || ""));
@@ -471,11 +595,19 @@ async function refresh(quiet = false) {
   state.refreshing = true;
   try {
     Object.assign(state, await api("/v1/console/overview"));
+    if (!state.speechCatalog) {
+      try {
+        state.speechCatalog = await api("/v1/audio/capabilities");
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+    }
     $("connection").textContent = "Gateway connected";
     $("connection-dot").classList.add("online");
     if (!quiet) notice();
     refreshSelectors();
     renderFleet();
+    if (state.speechCatalog) renderSpeechCatalog();
     renderEvents();
   } catch (error) {
     $("connection-dot").classList.remove("online");
@@ -637,6 +769,336 @@ $("lab-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("speech-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const capability = $("speech-operation").value;
+  if ($("speech-workspace").hidden || $("run-speech").disabled) return;
+  const deployment = labDeployment();
+  const routes = speechRoutes(deployment, capability);
+  if (!ready().includes(deployment) || !routes.input) return;
+  if (!routes.clip) {
+    const payload = routes.input === "audio" ? { audio: attachments.speech.part.audio_url.url } : { text: $("speech-text").value.trim() };
+    startRealtime(routes, deployment.deployment_id, payload);
+    return;
+  }
+  const asr = capability === "transcription";
+  const input = attachments.speech.part.audio_url;
+  const preview = $("speech-preview").querySelector("audio");
+  state.speaking = true;
+  stopReading();
+  notice();
+  updateSpeechControls();
+  const resultView = $("speech-result");
+  resultView.replaceChildren(node("p", "Analyzing audio..."));
+  $("realtime-events").textContent = "Waiting for a response.";
+  $("speech-session-status").textContent = "";
+  try {
+    const data = await api(routes.clip, { audio: input, deployment_id: deployment.deployment_id });
+    $("realtime-events").textContent = JSON.stringify(data, null, 2);
+    resultView.replaceChildren(node("span", labelOf(find(data.route.deployment_id)), "subline"));
+    if (asr) {
+      resultView.append(node("p", data.result.text || "No speech transcribed.", "transcript"));
+      if (data.result.language) resultView.append(node("span", `Language: ${data.result.language}`, "subline"));
+      const read = readAloudButton(data.result.text);
+      if (read) resultView.append(read);
+    } else {
+      const segments = data.result.segments;
+      resultView.append(node("p", segments.length ? `${segments.length} voiced interval(s)` : "No speech detected."));
+      const list = node("ol", undefined, "speech-segments");
+      for (const { start, end } of segments) {
+        const item = node("li");
+        const jump = node("button", `${start.toFixed(2)} s to ${end.toFixed(2)} s`);
+        jump.type = "button";
+        jump.addEventListener("click", () => {
+          if (!preview?.isConnected) { notice("The original clip is no longer attached."); return; }
+          preview.currentTime = start;
+          void preview.play().catch(() => notice("Could not play the attached clip."));
+        });
+        item.append(jump);
+        list.append(item);
+      }
+      resultView.append(list);
+    }
+  } catch (error) {
+    resultView.replaceChildren(node("p", error.message, "notice"));
+  } finally {
+    state.speaking = false;
+    updateSpeechControls();
+    updateRealtimeControls();
+    void refresh(true);
+  }
+});
+
+let realtime = null;
+
+function syncSpeechActions() {
+  const routes = speechRoutes(labDeployment(), $("speech-operation").value);
+  $("speech-workspace-toggle").disabled = state.speaking || Boolean(realtime) || !routes.input;
+  $("realtime-workspace-toggle").disabled = state.speaking || Boolean(realtime) || !routes.profile;
+  for (const button of document.querySelectorAll("button[data-ready-speech]")) {
+    button.disabled = state.speaking || Boolean(realtime);
+  }
+}
+
+function renderSpeechCatalog() {
+  const catalog = state.speechCatalog;
+  const tbody = $("speech-candidates");
+  tbody.replaceChildren();
+  for (const group of catalog.groups) {
+    const row = tbody.insertRow();
+    row.insertCell().append(node("strong", group.name), node("span", group.capabilities.join(" · "), "subline"));
+    for (const kind of ["primary", "alternative"]) {
+      const name = group[kind];
+      const target = group.capabilities.map(actionFor).map((action) => ({
+        action, deployment: ready().find((deployment) => deployment.engine === speechEngine &&
+          modelOf(deployment).name === name && speechRoutes(deployment, action).input),
+      })).find(({ deployment }) => deployment);
+      const label = node("button", name);
+      label.type = "button";
+      label.disabled = !target || state.speaking || Boolean(realtime);
+      if (target) {
+        label.dataset.readySpeech = "";
+        label.addEventListener("click", () => openSpeech(target.action, target.deployment.deployment_id));
+      }
+      const cell = row.insertCell();
+      cell.append(label, node("span", target ? "Ready in registry" : "Not deployed", "subline"));
+      cell.append(node("span", group[`${kind}_note`], "subline"));
+    }
+  }
+  if (!catalog.groups.length) emptyRow(tbody, 3, "No candidates configured.");
+}
+
+function updateRealtimeControls(status) {
+  const { profile, input } = speechRoutes(labDeployment(), $("speech-operation").value);
+  const live = Boolean(realtime?.ready);
+  const canSend = live && !realtime.ended && !realtime.single;
+  const text = input === "text";
+  $("realtime-start").disabled = Boolean(realtime) || state.speaking || !profile;
+  $("realtime-stop").disabled = !realtime;
+  $("realtime-mic").disabled = !canSend || !profile?.inputs.includes("audio") ||
+    !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode || Boolean(realtime?.openingMic);
+  $("realtime-mic").textContent = realtime?.mic ? "Stop microphone" : "Start microphone";
+  $("realtime-end").disabled = !canSend;
+  $("realtime-interrupt").disabled = !live;
+  $("realtime-text-box").hidden = !text;
+  $("realtime-send").hidden = !text;
+  $("realtime-send").disabled = !canSend;
+  if (status || !realtime) $("realtime-status").textContent = status ||
+    (profile ? `Ready: ${labelOf(labDeployment())}` : "Streaming input is not available for this action.");
+  if (status) $("speech-session-status").textContent = status;
+  $("realtime-hint").textContent = profile?.output === "turn_signal" ?
+    "Start a session, start your microphone, and speak a full phrase. Select End input; some detectors return only one final label." : "";
+  syncSpeechActions();
+}
+
+function sendRealtime(event) {
+  if (!realtime?.ready || realtime.socket.readyState !== WebSocket.OPEN) return;
+  if (realtime.socket.bufferedAmount > 64 * 1024) {
+    disconnectRealtime("Disconnected: worker could not keep up with input.");
+    return;
+  }
+  realtime.socket.send(JSON.stringify(event));
+}
+
+function stopRealtimeMic(session) {
+  session.mic?.stream.getTracks().forEach((track) => track.stop());
+  session.mic?.worklet.port.close();
+  session.mic?.source.disconnect();
+  session.mic?.worklet.disconnect();
+  session.mic = null;
+}
+
+function stopRealtimePlayback(session) {
+  for (const source of session.sources) source.stop();
+  session.sources.clear();
+  session.playUntil = 0;
+}
+
+function disconnectRealtime(status = "Disconnected.") {
+  if (!realtime) return;
+  const session = realtime;
+  realtime = null;
+  stopRealtimeMic(session);
+  stopRealtimePlayback(session);
+  session.socket.close();
+  if (session.context) void session.context.close();
+  updateSpeechControls();
+  updateRealtimeControls(status);
+}
+
+function playRealtime(session, data) {
+  const context = session.context;
+  const decoded = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+  const samples = new DataView(decoded.buffer);
+  const audio = context.createBuffer(1, decoded.length / 2, 16000);
+  const mono = audio.getChannelData(0);
+  for (let i = 0; i < mono.length; i++) mono[i] = samples.getInt16(i * 2, true) / 32768;
+  if (session.playUntil - context.currentTime > 5) {
+    disconnectRealtime("Disconnected: output exceeded the playback buffer.");
+    return;
+  }
+  const source = context.createBufferSource();
+  source.buffer = audio;
+  source.connect(context.destination);
+  session.sources.add(source);
+  source.onended = () => {
+    session.sources.delete(source);
+    if (session.done && !session.sources.size && realtime === session) disconnectRealtime("Session complete.");
+  };
+  const start = Math.max(context.currentTime + 0.04, session.playUntil);
+  source.start(start);
+  session.playUntil = start + audio.duration;
+}
+
+$("realtime-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if ($("realtime-workspace").hidden || realtime || $("realtime-start").disabled) return;
+  const deployment = labDeployment();
+  if (!ready().includes(deployment)) return;
+  startRealtime(speechRoutes(deployment, $("speech-operation").value), deployment.deployment_id);
+});
+
+async function sendSingleInput(session, input) {
+  if (input.text) sendRealtime({ type: "text", text: input.text });
+  else {
+    const context = new AudioContext({ sampleRate: 16000 });
+    try {
+      if (context.sampleRate !== 16000) throw new Error("Browser could not prepare 16 kHz audio.");
+      const bytes = await (await fetch(input.audio)).arrayBuffer();
+      const clip = encodeWav(await context.decodeAudioData(bytes));
+      const pcm = new Uint8Array(await clip.arrayBuffer(), 44);
+      // Pace file input like a microphone to preserve backpressure and audio playback.
+      for (let offset = 0; offset < pcm.length && realtime === session; offset += 1280) {
+        sendRealtime({ type: "audio", data: btoa(String.fromCharCode(...pcm.subarray(offset, offset + 1280))) });
+        if (offset + 1280 < pcm.length) await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  if (realtime === session) {
+    session.ended = true;
+    sendRealtime({ type: "end_input" });
+    if (realtime === session) updateRealtimeControls("Input sent. Waiting for final output...");
+  }
+}
+
+function startRealtime({ capability, profile }, deploymentId, single = null) {
+  if (!profile || realtime) return;
+  const dispatch = { type: "start", capability, deployment_id: deploymentId, api_key: state.key };
+  let context;
+  if (profile.output === "audio") {
+    if (!window.AudioContext) { notice("This browser does not support audio playback."); return; }
+    context = new AudioContext({ sampleRate: 16000 });
+    void context.resume().catch(() => notice("Audio playback could not start."));
+  }
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(`${scheme}//${location.host}/v1/audio/realtime`, "foundation.speech.v1");
+  const session = { socket, context, single, sources: new Set(), playUntil: 0, lines: [] };
+  realtime = session;
+  $("speech-result").replaceChildren(node("span", labelOf(find(deploymentId)), "subline"));
+  $("realtime-events").textContent = "Connecting...";
+  updateSpeechControls();
+  updateRealtimeControls("Connecting to speech worker...");
+  socket.onopen = () => socket.send(JSON.stringify(dispatch));
+  socket.onmessage = ({ data }) => {
+    if (realtime !== session) return;
+    const event = JSON.parse(data);
+    if (event.type === "ready") {
+      session.ready = true;
+      updateRealtimeControls(`Connected: ${labelOf(find(event.deployment_id))}`);
+      if (single) void sendSingleInput(session, single).catch(() => {
+        if (realtime === session) disconnectRealtime("Could not send the input. Check the WAV format and try again.");
+      });
+    } else if (event.type === "audio_output") {
+      if (!session.hasAudio) $("speech-result").append(node("p", "Playing generated audio."));
+      session.hasAudio = true;
+      playRealtime(session, event.data);
+      return;
+    } else if (event.type === "done") {
+      session.done = true;
+    } else if (event.type === "turn") {
+      session.hasTurn = true;
+      showSpeechSignal(session, `Turn: ${event.state}${event.confidence == null ? "" : ` (score ${event.confidence.toFixed(2)})`}`);
+    } else if (event.type === "transcript") {
+      showSpeechSignal(session, `${event.final ? "Final" : "Partial"}: ${event.text}`);
+    } else if (event.type === "speech") {
+      showSpeechSignal(session, `Speech ${event.state} at ${event.offset_seconds.toFixed(2)} s`);
+    }
+    session.lines = [...session.lines.slice(-24), JSON.stringify(event)];
+    $("realtime-events").textContent = session.lines.join("\n");
+  };
+  socket.onclose = ({ reason, code }) => {
+    if (realtime !== session) return;
+    if (session.done && session.sources.size) {
+      session.ready = false;
+      updateRealtimeControls("Playing final audio...");
+      return;
+    }
+    const completed = profile.output === "turn_signal" && !session.hasTurn ?
+      "Session finished without a turn result. Try again with a clear spoken phrase." : "Session complete.";
+    disconnectRealtime(session.done ? completed : reason || `Session closed (${code}).`);
+  };
+}
+
+function showSpeechSignal(session, label) {
+  if (!session.signal) {
+    session.signal = node("p");
+    $("speech-result").append(session.signal);
+  }
+  session.signal.textContent = label;
+}
+
+$("realtime-stop").addEventListener("click", () => disconnectRealtime());
+$("realtime-mic").addEventListener("click", async () => {
+  const session = realtime;
+  if (!session?.ready || session.ended || session.openingMic) return;
+  if (session.mic) { stopRealtimeMic(session); updateRealtimeControls(); return; }
+  let stream;
+  session.openingMic = true;
+  updateRealtimeControls();
+  try {
+    session.context ||= new AudioContext({ sampleRate: 16000 });
+    const context = session.context;
+    if (context.sampleRate !== 16000) throw new Error("Browser cannot capture at 16 kHz.");
+    await context.resume();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
+    if (realtime !== session || session.ended) return;
+    await context.audioWorklet.addModule(new URL("speech-capture.js", location.href));
+    if (realtime !== session || session.ended) return;
+    const source = context.createMediaStreamSource(stream);
+    const worklet = new AudioWorkletNode(context, "speech-capture", { channelCount: 1, numberOfOutputs: 0 });
+    worklet.port.onmessage = ({ data }) => {
+      if (realtime !== session || !session.mic) return;
+      const encoded = btoa(String.fromCharCode(...new Uint8Array(data)));
+      sendRealtime({ type: "audio", data: encoded });
+    };
+    source.connect(worklet);
+    session.mic = { stream, source, worklet };
+  } catch {
+    if (realtime === session) notice("Microphone could not start. Check browser permissions and use localhost or HTTPS.");
+  } finally {
+    if (!session.mic) stream?.getTracks().forEach((track) => track.stop());
+    session.openingMic = false;
+    if (realtime === session) updateRealtimeControls();
+  }
+});
+$("realtime-send").addEventListener("click", () => {
+  const input = $("realtime-text");
+  const value = input.value.trim();
+  if (value) { sendRealtime({ type: "text", text: value }); input.value = ""; }
+});
+$("realtime-end").addEventListener("click", () => {
+  stopRealtimeMic(realtime);
+  realtime.ended = true;
+  sendRealtime({ type: "end_input" });
+  updateRealtimeControls();
+});
+$("realtime-interrupt").addEventListener("click", () => {
+  stopRealtimePlayback(realtime);
+  sendRealtime({ type: "interrupt" });
+});
+
 function exportEvents() {
   const columns = ["timestamp", "request_id", "model_name", "deployment_id", "capability", "input_modalities", "reason", "latency_ms", "error", "escalated_from", "cold_start"];
   const csvValue = (value) => {
@@ -655,7 +1117,8 @@ function exportEvents() {
 window.addEventListener("hashchange", showView);
 window.addEventListener("pagehide", () => {
   stopReading();
-  for (const scope of ["chat", "lab"]) {
+  disconnectRealtime();
+  for (const scope of Object.keys(mediaViews)) {
     cancelVoice(scope);
     refreshVoiceControls(scope);
   }
@@ -665,6 +1128,7 @@ $("cancel-access").addEventListener("click", () => $("credentials").close());
 $("access-form").addEventListener("submit", (event) => {
   event.preventDefault();
   state.key = $("api-key").value.trim();
+  state.speechCatalog = null;
   $("api-key").value = "";
   $("credentials").close();
   void refresh();
@@ -672,10 +1136,20 @@ $("access-form").addEventListener("submit", (event) => {
 $("refresh").addEventListener("click", () => void refresh());
 $("search").addEventListener("input", renderFleet);
 $("state-filter").addEventListener("change", renderFleet);
+$("action-filter").addEventListener("change", renderFleet);
 $("chat-model").addEventListener("change", () => { clearChat(); updateChatControls(); });
 $("clear-chat").addEventListener("click", () => { clearChat(); updateChatControls(); });
 $("sample").addEventListener("click", () => { $("chat-prompt").value = "What is 7 times 6? Reply briefly."; $("chat-prompt").focus(); });
 for (const id of ["lab-primary", "lab-secondary", "lab-mode"]) $(id).addEventListener("change", updateLabControls);
+for (const id of ["speech-model", "speech-operation"]) $(id).addEventListener("change", () => {
+  updateSpeechControls();
+  updateRealtimeControls();
+});
+$("speech-text").addEventListener("input", () => updateSpeechControls());
+$("speech-single-stop").addEventListener("click", () => disconnectRealtime("Single-input run canceled."));
+for (const panel of ["speech", "realtime"]) {
+  $(`${panel}-workspace-toggle`).addEventListener("click", () => selectSpeechPanel(panel));
+}
 for (const id of ["event-model", "event-kind"]) $(id).addEventListener("change", renderEvents);
 $("export").addEventListener("click", exportEvents);
 showView();

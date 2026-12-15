@@ -1,0 +1,5 @@
+**
+!llm_platform/
+!llm_platform/**
+!configs/deployments/speech.yaml
+!deployment/requirements.speech.txt

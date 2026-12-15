@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from pydantic import BaseModel, Field, computed_field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, computed_field, model_validator
 
 
 class PlatformMetadataConfig(BaseModel):
@@ -129,6 +129,17 @@ class OpenAICompatibleBackendConfig(BaseModel):
     default_remote_model: str | None = None
 
 
+class SpeechBackendConfig(BaseModel):
+    """Trusted origin for an optional private speech worker."""
+
+    base_url: str | None = None
+    worker_urls: list[AnyHttpUrl] = Field(default_factory=list)
+    request_timeout_seconds: float = Field(default=60, gt=0)
+    session_timeout_seconds: float = Field(default=300, gt=0, le=3600)
+    max_sessions: int = Field(default=8, ge=1, le=128)
+    catalog_path: str = "configs/models/speech_candidates.yaml"
+
+
 class ServingConfig(BaseModel):
     """Serving runtime configuration.
 
@@ -150,7 +161,9 @@ class ServingConfig(BaseModel):
 
     implementation: str = "fake"
     default_engine: str = "vllm"
-    supported_engines: list[str] = Field(default_factory=lambda: ["vllm", "tgi", "huggingface-transformers"])
+    supported_engines: list[str] = Field(
+        default_factory=lambda: ["vllm", "tgi", "huggingface-transformers", "speech-http"]
+    )
     default_placement: str = "cpu"
     fallback_placements: list[str] = Field(default_factory=list)
     model_cache_dir: str = "./data/model-cache"
@@ -161,6 +174,7 @@ class ServingConfig(BaseModel):
     huggingface: HuggingFaceRuntimeConfig = Field(default_factory=HuggingFaceRuntimeConfig)
     vllm: OpenAICompatibleBackendConfig = Field(default_factory=OpenAICompatibleBackendConfig)
     tgi: OpenAICompatibleBackendConfig = Field(default_factory=OpenAICompatibleBackendConfig)
+    speech: SpeechBackendConfig = Field(default_factory=SpeechBackendConfig)
 
 
 class TelemetrySinkConfig(BaseModel):

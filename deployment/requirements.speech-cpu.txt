@@ -1,0 +1,9 @@
+fastapi==0.115.14
+uvicorn==0.34.3
+websockets>=15,<17
+pyyaml==6.0.2
+av==16.1.0
+fireredvad==0.0.2
+ten-vad==1.0.6.10
+pocket-tts==4.0.1
+livekit-local-inference==0.3.2

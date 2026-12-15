@@ -1,0 +1,7 @@
+fastapi==0.115.14
+uvicorn==0.34.3
+pyyaml==6.0.2
+faster-whisper==1.2.1
+ctranslate2==4.6.3
+# faster-whisper 1.2.1 passes an av.open argument removed in PyAV 19.
+av==16.1.0

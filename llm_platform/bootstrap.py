@@ -50,7 +50,9 @@ from llm_platform.services.concurrency import ConcurrencyTracker
 from llm_platform.services.gpu_tracker import GPUResourceTracker
 from llm_platform.services.health import HealthService
 from llm_platform.services.model_management import ModelManagementService
+from llm_platform.services.speech import SpeechService
 from llm_platform.serving.factory import build_model_server
+from llm_platform.serving.speech_client import SpeechHTTPModelServer
 from llm_platform.telemetry.providers import (
     MemoryTelemetryProvider,
     NoOpTelemetryProvider,
@@ -178,6 +180,7 @@ class PlatformApplication:
         model_management_service: Service for registration and deployment
             workflows.
         chat_service: Service for completion workflows.
+        speech_service: Service for clip-based VAD and transcription.
         health_service: Service for health and metrics summary.
     """
 
@@ -191,6 +194,7 @@ class PlatformApplication:
     plugin_manager: PluginManager
     model_management_service: ModelManagementService
     chat_service: ChatService
+    speech_service: SpeechService
     health_service: HealthService
     gpu_tracker: GPUResourceTracker
 
@@ -245,6 +249,7 @@ class PlatformApplicationBuilder:
             registry=registry,
         )
         model_server = build_model_server(config.serving)
+        speech_server = SpeechHTTPModelServer(config.serving.speech)
         compatibility_checker = DefaultCompatibilityChecker(
             set(config.serving.supported_engines),
             compatibility_config_path="configs/validation/backend_compatibility.yaml",
@@ -255,6 +260,10 @@ class PlatformApplicationBuilder:
             model_server=model_server,
             compatibility_checker=compatibility_checker,
             lifecycle_manager=lifecycle_manager,
+            speech_server=speech_server,
+        )
+        speech_service = SpeechService(
+            registry, router, lifecycle_manager, telemetry_provider, concurrency_tracker, speech_server
         )
         chat_service = ChatService(
             registry=registry,
@@ -344,6 +353,7 @@ class PlatformApplicationBuilder:
             plugin_manager=plugin_manager,
             model_management_service=model_management_service,
             chat_service=chat_service,
+            speech_service=speech_service,
             health_service=health_service,
             gpu_tracker=gpu_tracker,
         )

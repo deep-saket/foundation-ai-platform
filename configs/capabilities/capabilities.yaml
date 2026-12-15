@@ -15,3 +15,21 @@ capabilities:
     description: Model evaluation tasks
   classification:
     description: Structured classification tasks
+  voice_activity_detection:
+    description: Detect voiced intervals in audio without transcribing them
+  transcription:
+    description: Automatic speech recognition (speech-to-text)
+  streaming_vad:
+    description: Speech start and end events from an ongoing audio stream
+  streaming_asr:
+    description: Incremental partial and finalized transcripts
+  turn_completion:
+    description: Turn completion signals from acoustic and transcript context
+  turn_projection:
+    description: Continuous hold, yield, and interruption signals
+  streaming_tts:
+    description: Incremental text input and streamed synthesized speech
+  low_latency_tts:
+    description: Interactive speech synthesis with streamed audio output
+  full_duplex_speech:
+    description: Simultaneous inbound and generated speech

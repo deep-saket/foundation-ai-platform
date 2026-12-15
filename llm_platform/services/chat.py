@@ -21,10 +21,17 @@ from llm_platform.interfaces.model_server import IModelServer
 from llm_platform.interfaces.registry import IRegistry
 from llm_platform.interfaces.router import IRouter
 from llm_platform.interfaces.telemetry import ITelemetryProvider
+from llm_platform.schemas.enums import (
+    DeploymentStatus,
+    EngineType,
+    LifecycleState,
+    ModelStatus,
+)
 from llm_platform.schemas.gateway import ChatCompletionRequest, ChatCompletionResponse
-from llm_platform.schemas.enums import DeploymentStatus, LifecycleState, ModelStatus
 from llm_platform.schemas.modalities import deployment_modalities
+from llm_platform.schemas.realtime_speech import REALTIME_PROFILES
 from llm_platform.schemas.routing import RouteDecision, RouteRequest
+from llm_platform.schemas.speech import SPEECH_OUTPUTS
 from llm_platform.schemas.telemetry import TelemetryEvent
 from llm_platform.utils.errors import NotFoundError, ValidationError
 
@@ -75,10 +82,12 @@ class ChatService:
 
     async def chat(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         """Asynchronously handles the entire chat request workflow."""
+        if request.capability in SPEECH_OUTPUTS or request.capability in REALTIME_PROFILES:
+            raise ValidationError("Use the audio API for VAD and transcription.")
         started = perf_counter()
         
         # 1. Resolve a specifically requested model from the registry.
-        models = self._registry.list_models()
+        models = [model for model in self._registry.list_models() if model.engine != EngineType.SPEECH_HTTP]
         model_record = None
         
         if request.model:
@@ -221,6 +230,8 @@ class ChatService:
         self, deployment_id: str, request: ChatCompletionRequest
     ) -> tuple[DeploymentRecord, ModelRecord]:
         """Check readiness, task and input support for an exact deployment."""
+        if request.capability in SPEECH_OUTPUTS or request.capability in REALTIME_PROFILES:
+            raise ValidationError("Use the audio API for VAD and transcription.")
         deployment = self._registry.get_deployment(deployment_id)
         model = self._registry.get_model(deployment.model_id)
         lifecycle = self._registry.get_lifecycle(deployment_id)
@@ -237,7 +248,8 @@ class ChatService:
 
     def _validate_chat_modalities(self, request: ChatCompletionRequest, deployment: DeploymentRecord) -> None:
         if not (
-            request.input_modalities <= self._model_server.chat_input_modalities
+            deployment.engine != EngineType.SPEECH_HTTP
+            and request.input_modalities <= self._model_server.chat_input_modalities
             and deployment_modalities(deployment.metadata).supports(request.input_modalities, "text")
         ):
             raise ValidationError("The selected deployment cannot produce text for this input combination.")
@@ -254,7 +266,7 @@ class ChatService:
     ) -> ChatCompletionResponse:
         self._validate_chat_modalities(request, deployment)
         # ── Lifecycle Touch ──────────────────────────────────────────
-        lifecycle = self._registry.get_lifecycle(route.deployment_id)
+        lifecycle = self._registry.get_lifecycle(deployment.deployment_id)
         if lifecycle:
             self._registry.upsert_lifecycle(self._lifecycle_manager.touch(lifecycle))
         else:
@@ -312,7 +324,7 @@ class ChatService:
         self._telemetry_provider.emit(
             TelemetryEvent(
                 request_id=request.request_id,
-                deployment_id=route.deployment_id,
+                deployment_id=deployment.deployment_id,
                 model_name=model.name,
                 latency_ms=latency_ms,
                 e2e_latency_ms=e2e_latency_ms,
@@ -698,6 +710,8 @@ class ChatService:
         models = self._registry.list_models()
         
         for capability in capabilities:
+            if capability in SPEECH_OUTPUTS or capability in REALTIME_PROFILES:
+                continue
             # Find the best model for this capability
             eligible_models = [m for m in models if capability in m.capabilities]
             

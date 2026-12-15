@@ -92,7 +92,16 @@ code { font: 11px var(--mono); overflow-wrap: anywhere; }
 .bar-fill { display: block; height: 100%; background: #a6a6a3; }
 .bar-fill.flagged { background: #f5f5f2; }
 .notice { border: 1px solid #555; padding: 10px 12px; border-radius: 5px; margin-top: 15px; color: var(--text); overflow-wrap: anywhere; }
-#lab-hint { color: var(--muted); font-size: 11px; }
+#lab-hint, #speech-hint { color: var(--muted); font-size: 11px; }
+.speech-segments { display: grid; gap: 6px; padding-left: 23px; font: 12px var(--mono); }
+.transcript { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+#realtime-events { margin: 0; min-height: 90px; }
+.speech-workspace-switch { margin-bottom: 12px; }
+.speech-selection, .speech-output { padding: 16px; margin-bottom: 12px; }
+.speech-workspace-switch button[aria-pressed="true"] { background: var(--text); color: var(--panel); }
+#realtime-hint { margin: 0; color: var(--muted); font-size: 12px; }
+#realtime-hint:empty { display: none; }
+#speech-candidates td { overflow-wrap: anywhere; }
 dialog { width: min(420px, calc(100vw - 30px)); padding: 22px; border: 1px solid #535353; background: var(--panel); color: var(--text); border-radius: 9px; }
 dialog::backdrop { background: #000b; }
 dialog input { width: 100%; }

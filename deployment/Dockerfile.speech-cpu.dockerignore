@@ -1,0 +1,5 @@
+**
+!llm_platform/
+!llm_platform/**
+!configs/deployments/speech-cpu-candidates.yaml
+!deployment/requirements.speech-cpu.txt

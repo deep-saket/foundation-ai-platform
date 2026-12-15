@@ -1,0 +1,10 @@
+FROM python:3.13-slim
+
+WORKDIR /app
+COPY deployment/requirements.speech.txt ./
+RUN pip install --no-cache-dir -r requirements.speech.txt
+
+COPY llm_platform ./llm_platform
+COPY configs/deployments/speech.yaml ./configs/deployments/speech.yaml
+
+CMD ["uvicorn", "llm_platform.serving.speech_worker:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
