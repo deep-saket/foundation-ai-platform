@@ -52,6 +52,10 @@ async function main() {
     await page.locator("#speech-attachment").setInputFiles(wav);
     await run.click();
     await page.locator("#speech-result").getByText(/purple elephant/i).waitFor({ timeout: 30000 });
+    const inspectedStt = JSON.parse(await page.locator("#speech-request-json").textContent());
+    assert.equal(inspectedStt.route, "/v1/audio/transcriptions");
+    assert.equal(inspectedStt.capability, "transcription");
+    assert.match(inspectedStt.payload.audio.url, /attachment bytes omitted/);
     for (const [capability, input] of [["speech_synthesis", "text"], ["spoken_reply", "audio"]]) {
       await page.locator("#speech-operation").selectOption(capability);
       if (input === "text") {
@@ -78,6 +82,13 @@ async function main() {
     await run.click();
     await page.locator("#speech-session-status").filter({ hasText: "Session complete." }).waitFor({ timeout: 45000 });
     assert.equal(starts.at(-1), "spoken_reply");
+    const inspectedVoice = JSON.parse(await page.locator("#speech-request-json").textContent());
+    assert.equal(inspectedVoice.transport, "WebSocket");
+    assert.equal(inspectedVoice.start_frame.capability, "spoken_reply");
+    assert.equal(inspectedVoice.start_frame.api_key, "[credential omitted]");
+    assert.equal(inspectedVoice.frames_sent.find((frame) => frame.type === "audio").data, "[PCM bytes omitted]");
+    assert.ok(inspectedVoice.audio_frame_count > 0);
+    assert.equal(inspectedVoice.ready_route.deployment_id, inspectedVoice.start_frame.deployment_id);
     assert.equal(transcriptions.length, beforeTranscriptions);
     assert.ok(await page.evaluate(() => window.playedSpeechBuffers) > previous, "Playground produced no audible PCM");
 

@@ -176,7 +176,6 @@ const attachments = { chat: null, lab: null, speech: null };
 const voice = { chat: null, lab: null, speech: null };
 let reading = null;
 const recordLimitMs = 29_000;
-const spokenPrompt = "Respond to the user's spoken message.";
 const mediaPart = (part) => part.type === "image_url" || part.type === "audio_url";
 const canRecord = () => Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.AudioContext);
 
@@ -394,8 +393,7 @@ function messageContent(scope, text) {
     throw new Error("Wait for the attachment preview before sending.");
   }
   if (!text && !attachment) throw new Error("Enter a prompt or attach a recording, audio file, or image.");
-  const prompt = text || (attachment?.modality === "audio" ? spokenPrompt : "Describe this image.");
-  return attachment ? [attachment.part, { type: "text", text: prompt }] : text;
+  return attachment ? [attachment.part, ...(text ? [{ type: "text", text }] : [])] : text;
 }
 
 function hasPart(message, type) {
@@ -407,17 +405,50 @@ function chatHistory() {
   // clip available in the UI, and send the newest one when the user adds media.
   const latestMedia = attachments.chat ? -1
     : state.messages.findLastIndex((message) => hasPart(message, "audio_url") || hasPart(message, "image_url"));
-  return state.messages.map((message, index) => hasPart(message, "audio_url") && index !== latestMedia
-    ? { ...message, content: message.content.filter((part) => part.type === "text").map((part) => part.text)
-      .filter((text) => text !== spokenPrompt).join("\n") || "[Earlier voice message not included]" }
-    : message);
+  return state.messages.flatMap((message, index) => {
+    if (index === latestMedia || !Array.isArray(message.content)) return [message];
+    const textParts = message.content.filter((part) => part.type === "text");
+    return textParts.length ? [{ ...message, content: textParts }] : [];
+  });
 }
 
 function displayRequest(body) {
-  return JSON.stringify(body, (key, value) =>
-    key === "url" && typeof value === "string" && value.startsWith("data:")
-      ? value.split(",")[0] + ",[attachment bytes omitted]"
-      : value, 2);
+  return JSON.stringify(body, function (key, value) {
+    if (["api_key", "authorization", "access_token"].includes(key.toLowerCase())) return "[credential omitted]";
+    if (typeof value === "string" && value.startsWith("data:"))
+      return value.split(",")[0] + ",[attachment bytes omitted]";
+    if (key === "data" && ["audio", "audio_output"].includes(this?.type)) return "[PCM bytes omitted]";
+    return value;
+  }, 2);
+}
+
+const runtimeUnknown = "Worker templates and model-side transformations are not shown unless reported by the gateway.";
+const browserTts = "Read aloud (when available) uses browser speech synthesis separately; it is not backend audio output.";
+
+function showHttpRequest(id, path, capability, body, note) {
+  $(id).textContent = displayRequest({ transport: "HTTP", method: "POST", route: path, capability,
+    authorization: state.key ? "Bearer [credential omitted]" : "No bearer key",
+    payload: body, input_preparation: note, worker_runtime: runtimeUnknown, playback: browserTts });
+}
+
+const runtimeTraceRevisions = new Map();
+
+function inspectRuntime(id, deploymentId, capability, catalogGeneration = state.key) {
+  const output = $(id);
+  const revision = (runtimeTraceRevisions.get(id) || 0) + 1;
+  runtimeTraceRevisions.set(id, revision);
+  output.textContent = "Checking for worker-reported runtime settings…";
+  void api(`/v1/deployments/${encodeURIComponent(deploymentId)}/runtime-metadata`).then((report) => {
+    if (runtimeTraceRevisions.get(id) !== revision || state.key !== catalogGeneration) return;
+    const operation = report.deployment_id === deploymentId && report.operations?.[capability];
+    output.textContent = operation?.status === "verified"
+      ? displayRequest({ deployment_id: deploymentId, capability, ...operation })
+      : "No verified worker runtime settings were reported for this operation.";
+  }).catch(() => {
+    if (runtimeTraceRevisions.get(id) === revision && state.key === catalogGeneration) {
+      output.textContent = "Worker runtime settings are unavailable from this gateway.";
+    }
+  });
 }
 
 function options(select, list, empty) {
@@ -740,7 +771,7 @@ function renderChat() {
       const parts = node("div", undefined, "attachment-preview");
       for (const part of message.content) {
         if (mediaPart(part)) parts.append(mediaPreview(part));
-        else if (part.text !== spokenPrompt) parts.append(node("div", part.text));
+        else if (part.type === "text") parts.append(node("div", part.text));
       }
       card.append(parts);
     } else {
@@ -759,6 +790,8 @@ function clearChat() {
   resetAttachment("chat");
   $("request-json").textContent = "Send a message to inspect the request.";
   $("response-json").textContent = "Waiting for a response.";
+  runtimeTraceRevisions.set("chat-runtime-json", (runtimeTraceRevisions.get("chat-runtime-json") || 0) + 1);
+  $("chat-runtime-json").textContent = "No runtime metadata requested yet.";
   renderChat();
 }
 
@@ -777,10 +810,12 @@ $("chat-form").addEventListener("submit", async (event) => {
   updateChatControls();
   notice();
   $("send").textContent = "Generating...";
-  $("request-json").textContent = displayRequest(body);
+  showHttpRequest("request-json", "/v1/console/runs", body.request.capability, body,
+    "Shows exact sent messages. A new attachment replaces any prior media in the request; the transcript still displays it. Microphone audio is mono 16 kHz PCM WAV; uploaded files retain their encoding.");
+  void inspectRuntime("chat-runtime-json", body.primary_id, body.request.capability);
   try {
     const result = await api("/v1/console/runs", body);
-    $("response-json").textContent = JSON.stringify(result, null, 2);
+    $("response-json").textContent = displayRequest(result);
     if (result.attempts[0].error) throw new Error(result.attempts[0].error);
     state.messages.push(user, { role: "assistant", content: result.attempts[0].message });
     resetAttachment("chat");
@@ -812,8 +847,15 @@ $("lab-form").addEventListener("submit", async (event) => {
   notice();
   updateLabControls();
   $("lab-results").replaceChildren(node("p", "Running live inference..."));
+  showHttpRequest("lab-request-json", "/v1/console/runs", body.request.capability, body,
+    "Microphone input is mono 16 kHz PCM WAV; uploads retain their encoding. The secondary deployment is used according to the selected mode.");
+  $("lab-response-json").textContent = "Waiting for gateway attempts.";
+  inspectRuntime("lab-primary-runtime-json", body.primary_id, body.request.capability);
+  $("lab-secondary-runtime-json").hidden = !body.secondary_id;
+  if (body.secondary_id) inspectRuntime("lab-secondary-runtime-json", body.secondary_id, body.request.capability);
   try {
     const result = await api("/v1/console/runs", body);
+    $("lab-response-json").textContent = displayRequest(result);
     $("lab-results").replaceChildren(...result.attempts.map((attempt, index) => {
       const card = node("article", undefined, "attempt");
       card.append(node("h2", index === 0 ? "Primary" : result.escalated ? "Escalation target" : "Comparison target"),
@@ -825,6 +867,7 @@ $("lab-form").addEventListener("submit", async (event) => {
       return card;
     }));
   } catch (error) {
+    $("lab-response-json").textContent = displayRequest({error: error.message});
     $("lab-results").replaceChildren(node("p", error.message, "notice"));
   } finally {
     state.running = false;
@@ -856,9 +899,13 @@ $("speech-form").addEventListener("submit", async (event) => {
   resultView.replaceChildren(node("p", "Analyzing audio..."));
   $("realtime-events").textContent = "Waiting for a response.";
   $("speech-session-status").textContent = "";
+  const body = { audio: input, deployment_id: deployment.deployment_id };
+  showHttpRequest("speech-request-json", routes.clip, capability, body,
+    "Microphone input is mono 16 kHz PCM WAV. Uploaded WAVs are sent as-is; the browser does not resample them for this route.");
+  inspectRuntime("speech-runtime-json", deployment.deployment_id, capability);
   try {
-    const data = await api(routes.clip, { audio: input, deployment_id: deployment.deployment_id });
-    $("realtime-events").textContent = JSON.stringify(data, null, 2);
+    const data = await api(routes.clip, body);
+    $("realtime-events").textContent = displayRequest(data);
     resultView.replaceChildren(node("span", labelOf(find(data.route.deployment_id)), "subline"));
     if (asr) {
       resultView.append(node("p", data.result.text || "No speech transcribed.", "transcript"));
@@ -884,6 +931,7 @@ $("speech-form").addEventListener("submit", async (event) => {
       resultView.append(list);
     }
   } catch (error) {
+    $("realtime-events").textContent = displayRequest({error: error.message});
     resultView.replaceChildren(node("p", error.message, "notice"));
   } finally {
     state.speaking = false;
@@ -969,6 +1017,13 @@ function sendRealtime(event) {
     return;
   }
   realtime.socket.send(JSON.stringify(event));
+  if (event.type === "audio") {
+    realtime.audioFrames = (realtime.audioFrames || 0) + 1;
+    if (realtime.audioFrames === 1) realtime.sentFrames.push({ ...event, data: "[PCM bytes omitted]" });
+  } else {
+    realtime.sentFrames.push(event);
+  }
+  if (event.type !== "audio" || realtime.audioFrames === 1) renderSpeechTrace(realtime);
 }
 
 function stopRealtimeMic(session) {
@@ -1054,6 +1109,12 @@ async function sendSingleInput(session, input) {
   }
 }
 
+function renderSpeechTrace(session) {
+  $("speech-request-json").textContent = displayRequest({ ...session.trace,
+    frames_sent: session.sentFrames, audio_frame_count: session.audioFrames || 0,
+    ...(session.readyRoute ? { ready_route: session.readyRoute } : {}) });
+}
+
 function startRealtime({ capability, profile }, deploymentId, single = null) {
   if (!profile || realtime) return;
   const dispatch = { type: "start", capability, deployment_id: deploymentId, api_key: state.key };
@@ -1064,19 +1125,38 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
     void context.resume().catch(() => notice("Audio playback could not start."));
   }
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${scheme}//${location.host}/v1/audio/realtime`, "foundation.speech.v1");
-  const session = { socket, context, single, capability, sources: new Set(), playUntil: 0, lines: [] };
+  const route = `${scheme}//${location.host}/v1/audio/realtime`;
+  const protocol = "foundation.speech.v1";
+  const trace = { transport: "WebSocket", route, subprotocol: protocol, start_frame: { ...dispatch, api_key: state.key ? "[credential omitted]" : "" },
+    input_preparation: profile.inputs.includes("audio") ?
+      "Audio is captured or decoded at 16,000 Hz, converted to mono raw PCM16 little-endian, and sent as base64 JSON frames; no WAV header." :
+      "Text is sent as a JSON text frame.",
+    event_format: profile.inputs.includes("audio") ?
+      [{type: "audio", data: "[PCM bytes omitted]"}, {type: "end_input"}] :
+      [{type: "text", text: single?.text ?? "[entered text]"}, {type: "end_input"}],
+    worker_runtime: runtimeUnknown,
+    playback: profile.output === "audio" ? "Plays audio_output PCM from the selected worker, not browser TTS." : browserTts };
+  const socket = new WebSocket(route, protocol);
+  const session = { socket, context, single, capability, trace, sentFrames: [], sources: new Set(), playUntil: 0, lines: [] };
+  renderSpeechTrace(session);
+  inspectRuntime("speech-runtime-json", deploymentId, capability);
   realtime = session;
   $("speech-result").replaceChildren(node("span", labelOf(find(deploymentId)), "subline"));
   $("realtime-events").textContent = "Connecting...";
   updateSpeechControls();
   updateRealtimeControls("Connecting to speech worker...");
-  socket.onopen = () => socket.send(JSON.stringify(dispatch));
+  socket.onopen = () => {
+    socket.send(JSON.stringify(dispatch));
+    session.sentFrames.push({ ...dispatch, api_key: "[credential omitted]" });
+    renderSpeechTrace(session);
+  };
   socket.onmessage = ({ data }) => {
     if (realtime !== session) return;
     const event = JSON.parse(data);
     if (event.type === "ready") {
       session.ready = true;
+      session.readyRoute = event;
+      renderSpeechTrace(session);
       updateRealtimeControls(`Connected: ${labelOf(find(event.deployment_id))}`);
       if (single) void sendSingleInput(session, single).catch(() => {
         if (realtime === session) disconnectRealtime("Could not send the input. Check the WAV format and try again.");
@@ -1084,10 +1164,13 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
     } else if (event.type === "audio_output") {
       if (!session.hasAudio) $("speech-result").append(node("p", "Playing generated audio."));
       session.hasAudio = true;
+      session.audioOutputs = (session.audioOutputs || 0) + 1;
+      if (session.audioOutputs === 1) $("realtime-events").textContent += "\n" + displayRequest(event);
       playRealtime(session, event.data);
       return;
     } else if (event.type === "done") {
       session.done = true;
+      renderSpeechTrace(session);
     } else if (event.type === "turn") {
       session.hasTurn = true;
       showSpeechSignal(session, `Turn: ${event.state}${event.confidence == null ? "" : ` (score ${event.confidence.toFixed(2)})`}`);
@@ -1096,8 +1179,8 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
     } else if (event.type === "speech") {
       showSpeechSignal(session, `Speech ${event.state} at ${event.offset_seconds.toFixed(2)} s`);
     }
-    session.lines = [...session.lines.slice(-24), JSON.stringify(event)];
-    $("realtime-events").textContent = session.lines.join("\n");
+    session.lines = [...session.lines.slice(-24), displayRequest(event)];
+    $("realtime-events").textContent = [...session.lines, ...(session.audioOutputs ? [`audio_output: ${session.audioOutputs} PCM chunk(s), bytes omitted`] : [])].join("\n");
   };
   socket.onclose = ({ reason, code }) => {
     if (realtime !== session) return;

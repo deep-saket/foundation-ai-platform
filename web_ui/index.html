@@ -67,6 +67,7 @@
             <label class="attachment">Attach an image or audio clip<input type="file" id="chat-attachment" disabled></label>
             <div class="voice-controls"><button type="button" id="chat-record" disabled>Record voice</button><span id="chat-voice-status" role="status"></span></div>
             <div id="chat-preview" class="attachment-preview" aria-live="polite"></div>
+            <p class="subline">The gateway receives at most one attachment. Earlier media stays visible here but is omitted when a new attachment is sent.</p>
             <div class="actions"><button type="button" id="sample">Use sample prompt</button><button class="primary" id="send" type="submit">Send message</button></div>
           </form>
         </div>
@@ -76,7 +77,8 @@
           <label>Capability<select id="chat-capability"></select></label>
           <div class="fields"><label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1" value="0"></label><label>Max tokens<input id="max-tokens" type="number" min="1" max="2048" value="256"></label></div>
           <div id="endpoint-info"></div>
-          <details open><summary>Request JSON</summary><pre id="request-json">Send a message to inspect the request.</pre></details>
+          <details open><summary>Actual gateway request</summary><pre id="request-json">Send a message to inspect the request.</pre></details>
+          <details open><summary>Worker-reported runtime settings</summary><pre id="chat-runtime-json">No runtime metadata requested yet.</pre></details>
           <details open><summary>Response JSON</summary><pre id="response-json">Waiting for a response.</pre></details>
         </div>
       </div>
@@ -99,6 +101,9 @@
           <div id="lab-preview" class="attachment-preview" aria-live="polite"></div>
           <div class="actions"><span id="lab-hint"></span><button id="run-lab" type="submit" class="primary">Run experiment</button></div>
         </form>
+        <details open><summary>Actual gateway request</summary><pre id="lab-request-json">Run an experiment to inspect the request.</pre></details>
+        <details open><summary>Worker-reported runtime settings (primary and secondary)</summary><pre id="lab-primary-runtime-json">No runtime metadata requested yet.</pre><pre id="lab-secondary-runtime-json" hidden></pre></details>
+        <details open><summary>Gateway response and routing attempts</summary><pre id="lab-response-json">Waiting for a response.</pre></details>
         <div id="lab-results" class="lab-results" aria-live="polite"></div>
       </div>
       <div class="panel">
@@ -158,7 +163,9 @@
         <h2>Results</h2>
         <div id="speech-result" aria-live="polite"><p class="empty">Run an action to see its results.</p></div>
         <span id="speech-session-status" role="status"></span>
-        <details><summary>Response JSON / events</summary><pre id="realtime-events" aria-label="Recent speech events">No response yet.</pre></details>
+        <details open><summary>Actual gateway request and input frames</summary><pre id="speech-request-json">Run an action to inspect the request.</pre></details>
+        <details open><summary>Worker-reported runtime settings</summary><pre id="speech-runtime-json">No runtime metadata requested yet.</pre></details>
+        <details open><summary>Response JSON / events</summary><pre id="realtime-events" aria-label="Recent speech events">No response yet.</pre></details>
       </div>
       </div>
       <div class="panel">
