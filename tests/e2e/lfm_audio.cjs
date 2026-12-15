@@ -99,6 +99,29 @@ async function main() {
     await row.getByRole("button", { name: "Try speech model" }).click();
     await page.waitForURL("**/#playground-voice");
     assert.equal(await page.locator("#speech-operation").inputValue(), "spoken_reply");
+    const userMessage = page.locator("#lfm-user-message");
+    const systemPrompt = page.locator("#lfm-system-prompt");
+    await userMessage.waitFor();
+    await page.waitForFunction(() => !document.getElementById("lfm-prompt-status").textContent.includes("Checking"));
+    if (process.env.LFM_REQUIRE_PROMPTS === "1") {
+      assert.equal(await userMessage.isEnabled(), true);
+      assert.equal(await systemPrompt.isEnabled(), true);
+      await page.locator("#speech-attachment").setInputFiles([]);
+      await userMessage.fill("What is ten plus two?");
+      await systemPrompt.fill("Give a short spoken answer.");
+      const previous = await page.evaluate(() => window.playedSpeechBuffers);
+      await run.click();
+      await page.locator("#speech-session-status").filter({ hasText: "Session complete." }).waitFor({ timeout: 45000 });
+      const sent = JSON.parse(await page.locator("#speech-request-json").textContent());
+      assert.equal(sent.start_frame.system_prompt, "Give a short spoken answer.");
+      assert.equal(sent.frames_sent.find((item) => item.type === "text").text, "What is ten plus two?");
+      assert.equal(sent.audio_frame_count, 0);
+      assert.equal(transcriptions.length, beforeTranscriptions);
+      assert.ok(await page.evaluate(() => window.playedSpeechBuffers) > previous, "Typed question produced no playable audio");
+    } else if (!(await userMessage.isEnabled())) {
+      assert.equal(await systemPrompt.isDisabled(), true);
+      assert.match(await page.locator("#lfm-prompt-status").textContent(), /still record or upload audio/);
+    }
     assert.deepEqual(errors, []);
     console.log("LFM2.5-Audio: deployment filter, transcription, TTS, and spoken reply passed in Chrome.");
   } finally {
