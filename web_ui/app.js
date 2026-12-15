@@ -415,7 +415,7 @@ function chatHistory() {
 function displayRequest(body) {
   return JSON.stringify(body, function (key, value) {
     if (["api_key", "authorization", "access_token"].includes(key.toLowerCase())) return "[credential omitted]";
-    if (typeof value === "string" && value.startsWith("data:"))
+    if (key === "url" && typeof value === "string" && value.startsWith("data:"))
       return value.split(",")[0] + ",[attachment bytes omitted]";
     if (key === "data" && ["audio", "audio_output"].includes(this?.type)) return "[PCM bytes omitted]";
     return value;
@@ -547,10 +547,10 @@ function updateChatControls() {
   const hasImage = state.messages.some((message) => hasPart(message, "image_url"));
   configureAttachment("chat", available && !hasImage ? [deployment] : [], state.sending);
   $("endpoint-info").replaceChildren(
-    node("p", "Gateway chat endpoint"),
-    node("code", `${location.origin}/v1/chat/completions`),
-    node("p", "Registered backend"),
-    node("code", deployment?.endpoint || "—"),
+    node("p", "This panel sends an exact deployment request"),
+    node("code", "POST /v1/console/runs"),
+    node("p", "General application chat endpoint"),
+    node("code", "POST /v1/chat/completions"),
   );
 }
 
@@ -614,8 +614,10 @@ function updateSpeechControls(preferredAction) {
   $("speech-single-stop").hidden = !realtime?.single;
   configureAttachment("speech", clip ? [deployment] : [], locked);
   $("run-speech").disabled = locked || Boolean(voice.speech) || !(clip ? attachments.speech : routes.input === "text" && $("speech-text").value.trim());
+  const routeHint = routes.clip ? `POST ${routes.clip}` : "WebSocket /v1/audio/realtime";
+  const operationHint = routes.clip ? operation.value : routes.capability;
   $("speech-hint").textContent = !routes.input ? "Select a Ready deployment and supported action." :
-    !routes.canStream && clip ? "This deployment handles single input only." : clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize.";
+    `${actionLabel(operation.value)} (${operationHint}) · ${routeHint}. ${clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize."}`;
   syncSpeechActions();
   if (nativeVoiceView()) $("playground-lfm-model").disabled = locked || !playgroundVoiceDeployments().length;
 }
