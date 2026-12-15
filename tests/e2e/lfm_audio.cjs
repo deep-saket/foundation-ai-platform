@@ -83,7 +83,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Chat model" }).click();
     await page.locator("#chat-form").waitFor();
-    await page.getByRole("link", { name: /Fleet/ }).click();
+    await page.locator('a[data-view="fleet"]').click();
     await action.selectOption("all");
     await row.getByRole("button", { name: "Try speech model" }).click();
     await page.waitForURL("**/#playground-voice");
