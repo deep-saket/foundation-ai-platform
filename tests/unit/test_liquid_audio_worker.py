@@ -1,6 +1,7 @@
 """Verify bounded turn handling and PCM output without importing Torch."""
 
 import base64
+from collections.abc import Iterator
 from threading import Event
 from types import SimpleNamespace
 
@@ -10,8 +11,11 @@ from fastapi.testclient import TestClient
 from llm_platform.schemas.enums import Capability
 from llm_platform.schemas.realtime_speech import SPEECH_PROTOCOL
 from llm_platform.serving.liquid_audio_worker import (
+    FIRST_DECODE_FRAMES,
     LiquidAudioConfig,
+    PCM_BYTES_PER_CODEC_FRAME,
     TurnInput,
+    _progressive_pcm,
     create_app,
 )
 
@@ -28,10 +32,10 @@ def test_reply_buffer_does_not_truncate() -> None:
 def test_text_session_waits_for_end_input_and_returns_pcm() -> None:
     received = []
 
-    def generate(capability: Capability, text: str, cancelled: Event) -> bytes:
+    def generate(capability: Capability, text: str, cancelled: Event) -> Iterator[bytes]:
         assert not cancelled.is_set()
         received.append((capability, text))
-        return b"\xff\x00" * 2
+        yield b"\xff\x00" * 2
 
     app = create_app(lambda: SimpleNamespace(config=LiquidAudioConfig.load(), generate=generate))
     with TestClient(app) as client:
@@ -47,3 +51,49 @@ def test_text_session_waits_for_end_input_and_returns_pcm() -> None:
             assert socket.receive_json() == {"type": "audio_output", "data": "/wD/AA=="}
             assert socket.receive_json() == {"type": "done"}
             assert received == [(Capability.SPEECH_SYNTHESIS, "Hello")]
+
+def test_progressive_pcm_holds_unstable_tail_and_preserves_sample_count() -> None:
+    frame_bytes = PCM_BYTES_PER_CODEC_FRAME
+    consumed = []
+
+    def frames() -> Iterator[int]:
+        for i in range(18):
+            consumed.append(i)
+            yield i
+
+    def decode(prefix: list[int]) -> bytes:
+        # Only the most recent frame has not yet received future context.
+        return b"".join(bytes([i]) * frame_bytes for i in prefix[:-1]) + bytes([99]) * frame_bytes
+
+    chunks = _progressive_pcm(frames(), decode, Event())
+    first = next(chunks)
+    assert len(consumed) == FIRST_DECODE_FRAMES
+    assert len(first) == (FIRST_DECODE_FRAMES - 1) * frame_bytes
+    assert first + b"".join(chunks) == decode(list(range(18)))
+
+
+def test_reply_outputs_audio_before_generation_finishes_and_cancels_stale_audio() -> None:
+    cancelled_generation = Event()
+
+    def generate(capability: Capability, wav: bytes, cancelled: Event) -> Iterator[bytes]:
+        assert capability == Capability.SPOKEN_REPLY
+        assert wav == bytes(8000)
+        yield b"\xff\x00" * 2
+        if not cancelled.wait(timeout=3):
+            return
+        cancelled_generation.set()
+        yield b"\x01\x00" * 2  # Late audio must not reach this interrupted session.
+
+    def runtime() -> SimpleNamespace:
+        return SimpleNamespace(config=LiquidAudioConfig.load(), generate=generate)
+
+    with TestClient(create_app(runtime)) as client:
+        with client.websocket_connect("/internal/speech/realtime", subprotocols=[SPEECH_PROTOCOL]) as socket:
+            socket.send_json({"type": "start", "model": runtime().config.name, "capability": "spoken_reply"})
+            assert socket.receive_json() == {"type": "ready"}
+            socket.send_json({"type": "audio", "data": base64.b64encode(bytes(8000)).decode()})
+            socket.send_json({"type": "end_input"})
+            assert socket.receive_json() == {"type": "audio_output", "data": "/wD/AA=="}
+            socket.send_json({"type": "interrupt"})
+            assert socket.receive()["type"] == "websocket.close"
+            assert cancelled_generation.wait(timeout=1)

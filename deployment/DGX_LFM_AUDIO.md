@@ -11,7 +11,17 @@ the checkpoint revision, and task prompts live in `configs/deployments/speech-li
 | Speech synthesis (single prompt) | `speech_synthesis` | One text prompt to voiced PCM via `WS /v1/audio/realtime`. |
 | Spoken reply (turn-based) | `spoken_reply` | One WAV or a microphone turn to voiced PCM via the same WebSocket. |
 
-The audio worker waits for `end_input` before generating speech. Speech Lab
+The audio worker waits for `end_input` before generating speech, but sends
+playable PCM before the model finishes generating longer replies. The pinned
+Liquid detokenizer decodes overlapping prefixes; one codec frame of right
+context is held back until the next decode or end of generation. This trades
+some repeated decoding for continuous audio without resetting the codec at each
+chunk. The first decode needs four audio-code frames (320 ms of generated audio,
+not a wall-clock latency estimate). Short replies can finish before that
+threshold. An interrupt or disconnect discards queued audio and cancels the
+current generation; it does not start a new turn on the same connection.
+
+Speech Lab
 sends it automatically for single input. Microphone mode requires **End input**.
 There is no simultaneous speaking/listening, native streaming ASR, or
 persistent conversation history in this integration. Use short prompts: the

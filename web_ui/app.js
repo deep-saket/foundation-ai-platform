@@ -997,7 +997,7 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
   }
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(`${scheme}//${location.host}/v1/audio/realtime`, "foundation.speech.v1");
-  const session = { socket, context, single, sources: new Set(), playUntil: 0, lines: [] };
+  const session = { socket, context, single, capability, sources: new Set(), playUntil: 0, lines: [] };
   realtime = session;
   $("speech-result").replaceChildren(node("span", labelOf(find(deploymentId)), "subline"));
   $("realtime-events").textContent = "Connecting...";
@@ -1098,6 +1098,11 @@ $("realtime-end").addEventListener("click", () => {
   updateRealtimeControls();
 });
 $("realtime-interrupt").addEventListener("click", () => {
+  if (realtime?.capability === "spoken_reply") {
+    // This session has only one reply. Drop it immediately so in-flight PCM cannot restart playback.
+    disconnectRealtime("Spoken reply interrupted.");
+    return;
+  }
   stopRealtimePlayback(realtime);
   sendRealtime({ type: "interrupt" });
 });

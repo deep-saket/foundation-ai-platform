@@ -6,7 +6,8 @@ import asyncio
 import base64
 import io
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Event, Lock
@@ -35,6 +36,46 @@ from llm_platform.utils.config_loader import ConfigLoader
 logger = logging.getLogger(__name__)
 SESSION_CAPABILITIES = {Capability.SPEECH_SYNTHESIS, Capability.SPOKEN_REPLY}
 CAPABILITIES = [Capability.TRANSCRIPTION, *sorted(SESSION_CAPABILITIES)]
+# Pinned liquid-audio 1.3.0: six 320-sample hops at 24 kHz = 80 ms per code frame.
+# The causal decoder's overlap-add tail (480 samples) and resampling filter
+# fit within one codec frame. Hold it until another frame arrives or at EOS.
+PCM_BYTES_PER_CODEC_FRAME = PCM_RATE * 80 // 1000 * 2
+PCM_BYTES_PER_EVENT = PCM_RATE * 40 // 1000 * 2
+FIRST_DECODE_FRAMES = 4
+NEXT_DECODE_FRAMES = 8
+
+
+def _progressive_pcm(
+    frames: Iterator[Any], decode: Callable[[list[Any]], bytes], cancelled: Event
+) -> Iterator[bytes]:
+    """Decode stable prefixes without restarting the causal decoder mid-utterance."""
+    prefix: list[Any] = []
+    emitted = 0
+    next_decode = FIRST_DECODE_FRAMES
+
+    def decode_prefix() -> bytes:
+        pcm = decode(prefix)
+        if len(pcm) != len(prefix) * PCM_BYTES_PER_CODEC_FRAME:
+            raise RuntimeError("Unexpected LFM detokenizer output length.")
+        return pcm
+
+    for frame in frames:
+        if cancelled.is_set():
+            return
+        prefix.append(frame)
+        if len(prefix) == next_decode:
+            pcm = decode_prefix()
+            stable_end = len(pcm) - PCM_BYTES_PER_CODEC_FRAME
+            if cancelled.is_set():
+                return
+            yield pcm[emitted:stable_end]
+            emitted = stable_end
+            next_decode += NEXT_DECODE_FRAMES
+    if prefix and not cancelled.is_set():
+        pcm = decode_prefix()
+        if not cancelled.is_set():
+            yield pcm[emitted:]
+
 
 
 class LiquidAudioConfig(BaseModel):
@@ -106,7 +147,7 @@ class LiquidAudioRuntime:
                       if token.numel() == 1]
             return Transcription(text=self.processor.text.decode(tokens, skip_special_tokens=True).strip())
 
-    def generate(self, capability: Capability, data: bytes | str, cancelled: Event) -> bytes:
+    def generate(self, capability: Capability, data: bytes | str, cancelled: Event) -> Iterator[bytes]:
         """Decode one bounded native audio response to the gateway's PCM clock."""
         import torch
         from torchaudio.functional import resample
@@ -122,18 +163,20 @@ class LiquidAudioRuntime:
                                                         audio_temperature=0.8, audio_top_k=64)
             else:
                 raise ValueError("Invalid input for the selected audio capability.")
-            frames = []
-            for token in tokens:
-                if cancelled.is_set():
-                    return b""
-                # A special audio EOS token is not a codec frame.
-                if token.numel() == 8 and bool(((token >= 0) & (token < 2048)).all()):
-                    frames.append(token)
-            if not frames or cancelled.is_set():
-                return b""
-            waveform = self.processor.decode(torch.stack(frames, dim=1).unsqueeze(0))
-            pcm = resample(waveform.float(), 24000, PCM_RATE).clamp(-1, 1)
-            return (pcm * 32767).short().cpu().numpy().astype("<i2").tobytes()
+            def codec_frames() -> Iterator[Any]:
+                for token in tokens:
+                    if cancelled.is_set():
+                        return
+                    # A special audio EOS token is not a codec frame.
+                    if token.numel() == 8 and bool(((token >= 0) & (token < 2048)).all()):
+                        yield token.clone()
+
+            def decode(frames: list[Any]) -> bytes:
+                waveform = self.processor.decode(torch.stack(frames, dim=1).unsqueeze(0))
+                pcm = resample(waveform.float(), 24000, PCM_RATE).clamp(-1, 1)
+                return (pcm * 32767).short().cpu().numpy().astype("<i2").tobytes()
+
+            yield from _progressive_pcm(codec_frames(), decode, cancelled)
 
 
 class TurnInput:
@@ -171,33 +214,68 @@ class TurnInput:
 
 async def _generate(socket: WebSocket, runtime: LiquidAudioRuntime, capability: Capability, data: bytes | str) -> None:
     cancelled = Event()
-    running = asyncio.create_task(run_in_threadpool(runtime.generate, capability, data, cancelled))
+    loop = asyncio.get_running_loop()
+    output: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=2)
+
+    def enqueue(pcm: bytes | None) -> bool:
+        if cancelled.is_set():
+            return False
+        pending = asyncio.run_coroutine_threadsafe(output.put(pcm), loop)
+        while not cancelled.is_set():
+            try:
+                pending.result(timeout=0.05)
+                return True
+            except FutureTimeout:
+                pass
+        pending.cancel()
+        return False
+
+    def produce() -> None:
+        try:
+            # Keep the synchronous generator on one thread: Torch inference
+            # mode and the model's cache belong to that thread.
+            for pcm in runtime.generate(capability, data, cancelled):
+                if not enqueue(pcm):
+                    break
+        finally:
+            enqueue(None)
+
+    running = asyncio.create_task(run_in_threadpool(produce))
     listening = asyncio.create_task(socket.receive_text())
+    next_chunk = asyncio.create_task(output.get())
+    sent = False
     try:
-        done, _ = await asyncio.wait((running, listening), return_when=asyncio.FIRST_COMPLETED)
-        if listening in done:
-            listening.result()  # Propagate disconnect; any new input ends this completed turn.
-            await socket.close(code=1000)
-            return
-        pcm = running.result()
-        if not pcm:
-            await socket.close(code=1011)
-            return
-        for offset in range(0, len(pcm), 1280):
+        while True:
+            await asyncio.wait((next_chunk, listening), return_when=asyncio.FIRST_COMPLETED)
             if listening.done():
-                listening.result()
+                listening.result()  # Propagate disconnect; new input cancels this reply.
                 await socket.close(code=1000)
                 return
-            chunk = AudioChunk(type="audio_output", data=base64.b64encode(pcm[offset:offset + 1280]).decode())
-            await socket.send_text(chunk.model_dump_json(exclude_none=True))
-            # Keep buffered playback bounded even when the whole response is decoded together.
-            await asyncio.sleep(0.035)
-        await socket.send_json({"type": "done"})
-        await socket.close()
+            pcm = next_chunk.result()
+            if pcm is None:
+                await running  # Report generation failures before declaring success.
+                if sent:
+                    await socket.send_json({"type": "done"})
+                await socket.close(code=1000 if sent else 1011)
+                return
+            for offset in range(0, len(pcm), PCM_BYTES_PER_EVENT):
+                if listening.done():
+                    listening.result()
+                    await socket.close(code=1000)
+                    return
+                chunk = AudioChunk(
+                    type="audio_output", data=base64.b64encode(pcm[offset:offset + PCM_BYTES_PER_EVENT]).decode()
+                )
+                await socket.send_text(chunk.model_dump_json(exclude_none=True))
+                sent = True
+                # Don't queue the entire reply ahead of playback.
+                await asyncio.wait((listening,), timeout=0.035)
+            next_chunk = asyncio.create_task(output.get())
     finally:
         cancelled.set()
         listening.cancel()
-        await asyncio.gather(running, listening, return_exceptions=True)
+        next_chunk.cancel()
+        await asyncio.gather(running, listening, next_chunk, return_exceptions=True)
 
 
 def create_app(load: Callable[[], LiquidAudioRuntime] | None = None) -> FastAPI:
