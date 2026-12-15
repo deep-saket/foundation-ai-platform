@@ -21,6 +21,8 @@ REALTIME_PROFILES = {
     Capability.STREAMING_TTS: ({"text"}, "audio"),
     Capability.LOW_LATENCY_TTS: ({"text"}, "audio"),
     Capability.FULL_DUPLEX_SPEECH: ({"audio"}, "audio"),
+    Capability.SPEECH_SYNTHESIS: ({"text"}, "audio"),
+    Capability.SPOKEN_REPLY: ({"audio"}, "audio"),
 }
 SPEECH_PROTOCOL: Literal["foundation.speech.v1"] = "foundation.speech.v1"
 

@@ -33,3 +33,7 @@ capabilities:
     description: Interactive speech synthesis with streamed audio output
   full_duplex_speech:
     description: Simultaneous inbound and generated speech
+  speech_synthesis:
+    description: Generate spoken audio after a text prompt is complete
+  spoken_reply:
+    description: Generate a spoken reply after an audio turn is complete

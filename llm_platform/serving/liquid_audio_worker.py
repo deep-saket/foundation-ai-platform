@@ -1,0 +1,270 @@
+"""Private, turn-based worker for Liquid's native audio model runtime."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from threading import Event, Lock
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from llm_platform.schemas.enums import Capability
+from llm_platform.schemas.modalities import decode_media
+from llm_platform.schemas.realtime_speech import (
+    INPUT_EVENTS,
+    PCM_RATE,
+    SPEECH_PROTOCOL,
+    AudioChunk,
+    WorkerStart,
+)
+from llm_platform.schemas.speech import (
+    SpeechWorkerHealth,
+    SpeechWorkerRequest,
+    Transcription,
+)
+from llm_platform.utils.config_loader import ConfigLoader
+
+logger = logging.getLogger(__name__)
+SESSION_CAPABILITIES = {Capability.SPEECH_SYNTHESIS, Capability.SPOKEN_REPLY}
+CAPABILITIES = [Capability.TRANSCRIPTION, *sorted(SESSION_CAPABILITIES)]
+
+
+class LiquidAudioConfig(BaseModel):
+    """Pinned checkpoint and operating limits for one isolated CUDA worker."""
+
+    name: str
+    source: str
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    memory_gb: int = Field(ge=1)
+    audio_seconds: int = Field(ge=1, le=30)
+    max_tokens: int = Field(ge=32, le=512)
+    transcription_prompt: str
+    synthesis_prompt: str
+    reply_prompt: str
+
+    @classmethod
+    def load(cls) -> LiquidAudioConfig:
+        """Load the configured checkpoint and model prompts."""
+        return ConfigLoader("FOUNDATION_LIQUID_AUDIO").load("configs/deployments/speech-liquid-audio.yaml", cls)
+
+
+class LiquidAudioRuntime:
+    """Translate platform inputs to model turns; retain no user session history."""
+
+    def __init__(self, config: LiquidAudioConfig) -> None:
+        from huggingface_hub import snapshot_download
+        from liquid_audio import LFM2AudioModel, LFM2AudioProcessor
+
+        self.config = config
+        snapshot = Path(snapshot_download(config.source, revision=config.revision))
+        self.processor: Any = LFM2AudioProcessor.from_pretrained(snapshot, device="cuda").eval()
+        self.model: Any = LFM2AudioModel.from_pretrained(snapshot, device="cuda").eval()
+        # Load the decoder before registering any audio output capabilities.
+        _ = self.processor.audio_detokenizer
+
+    def _turn(self, prompt: str, *, pcm: bytes = b"", text: str = "") -> Any:
+        import numpy as np
+        import torch
+        from liquid_audio import ChatState
+
+        chat = ChatState(self.processor)
+        chat.new_turn("system")
+        chat.add_text(prompt)
+        chat.end_turn()
+        chat.new_turn("user")
+        if pcm:
+            audio = torch.from_numpy(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768)
+            chat.add_audio(audio.unsqueeze(0), PCM_RATE)
+        else:
+            chat.add_text(text)
+        chat.end_turn()
+        chat.new_turn("assistant")
+        return chat
+
+    def transcribe(self, container: bytes) -> Transcription:
+        """Transcribe a validated WAV without advertising incremental ASR."""
+        import soundfile
+        import torch
+        from torchaudio.functional import resample
+
+        samples, rate = soundfile.read(io.BytesIO(container), dtype="float32", always_2d=True)
+        if len(samples) > rate * self.config.audio_seconds:
+            raise ValueError("Audio exceeds the configured duration limit.")
+        with torch.inference_mode():
+            audio = resample(torch.from_numpy(samples.mean(axis=1)), rate, PCM_RATE)
+            pcm = (audio.clamp(-1, 1) * 32767).short().numpy().astype("<i2").tobytes()
+            chat = self._turn(self.config.transcription_prompt, pcm=pcm)
+            tokens = [int(token.item()) for token in self.model.generate_sequential(**chat, max_new_tokens=self.config.max_tokens)
+                      if token.numel() == 1]
+            return Transcription(text=self.processor.text.decode(tokens, skip_special_tokens=True).strip())
+
+    def generate(self, capability: Capability, data: bytes | str, cancelled: Event) -> bytes:
+        """Decode one bounded native audio response to the gateway's PCM clock."""
+        import torch
+        from torchaudio.functional import resample
+
+        with torch.inference_mode():
+            if capability == Capability.SPOKEN_REPLY and isinstance(data, bytes):
+                chat = self._turn(self.config.reply_prompt, pcm=data)
+                tokens = self.model.generate_interleaved(**chat, max_new_tokens=self.config.max_tokens,
+                                                          audio_temperature=0.8, audio_top_k=4)
+            elif capability == Capability.SPEECH_SYNTHESIS and isinstance(data, str):
+                chat = self._turn(self.config.synthesis_prompt, text=data)
+                tokens = self.model.generate_sequential(**chat, max_new_tokens=self.config.max_tokens,
+                                                        audio_temperature=0.8, audio_top_k=64)
+            else:
+                raise ValueError("Invalid input for the selected audio capability.")
+            frames = []
+            for token in tokens:
+                if cancelled.is_set():
+                    return b""
+                # A special audio EOS token is not a codec frame.
+                if token.numel() == 8 and bool(((token >= 0) & (token < 2048)).all()):
+                    frames.append(token)
+            if not frames or cancelled.is_set():
+                return b""
+            waveform = self.processor.decode(torch.stack(frames, dim=1).unsqueeze(0))
+            pcm = resample(waveform.float(), 24000, PCM_RATE).clamp(-1, 1)
+            return (pcm * 32767).short().cpu().numpy().astype("<i2").tobytes()
+
+
+class TurnInput:
+    """Bound the audio or text accepted before an explicit end-of-input event."""
+
+    def __init__(self, capability: Capability, max_audio_bytes: int) -> None:
+        self.capability = capability
+        self.max_audio_bytes = max_audio_bytes
+        self.audio = bytearray()
+        self.text = ""
+
+    def push(self, raw: str) -> bytes | str | None:
+        """Return the completed input or reject unsupported/oversized frames."""
+        event = INPUT_EVENTS.validate_json(raw)
+        if event.type == "end_input":
+            if self.capability == Capability.SPOKEN_REPLY and len(self.audio) >= PCM_RATE // 2:
+                return bytes(self.audio)
+            if self.capability == Capability.SPEECH_SYNTHESIS and self.text.strip():
+                return self.text.strip()
+            raise ValueError("Provide a text prompt or at least a quarter second of audio.")
+        if event.type == "interrupt":
+            self.audio.clear()
+            self.text = ""
+        elif event.type == "audio" and self.capability == Capability.SPOKEN_REPLY and event.track != "assistant":
+            chunk = base64.b64decode(event.data)
+            if len(self.audio) + len(chunk) > self.max_audio_bytes:
+                raise ValueError("Audio exceeds the configured duration limit.")
+            self.audio.extend(chunk)
+        elif event.type == "text" and self.capability == Capability.SPEECH_SYNTHESIS and not self.text:
+            self.text = event.text
+        else:
+            raise ValueError("Invalid input for the selected audio capability.")
+        return None
+
+
+async def _generate(socket: WebSocket, runtime: LiquidAudioRuntime, capability: Capability, data: bytes | str) -> None:
+    cancelled = Event()
+    running = asyncio.create_task(run_in_threadpool(runtime.generate, capability, data, cancelled))
+    listening = asyncio.create_task(socket.receive_text())
+    try:
+        done, _ = await asyncio.wait((running, listening), return_when=asyncio.FIRST_COMPLETED)
+        if listening in done:
+            listening.result()  # Propagate disconnect; any new input ends this completed turn.
+            await socket.close(code=1000)
+            return
+        pcm = running.result()
+        if not pcm:
+            await socket.close(code=1011)
+            return
+        for offset in range(0, len(pcm), 1280):
+            if listening.done():
+                listening.result()
+                await socket.close(code=1000)
+                return
+            chunk = AudioChunk(type="audio_output", data=base64.b64encode(pcm[offset:offset + 1280]).decode())
+            await socket.send_text(chunk.model_dump_json(exclude_none=True))
+            # Keep buffered playback bounded even when the whole response is decoded together.
+            await asyncio.sleep(0.035)
+        await socket.send_json({"type": "done"})
+        await socket.close()
+    finally:
+        cancelled.set()
+        listening.cancel()
+        await asyncio.gather(running, listening, return_exceptions=True)
+
+
+def create_app(load: Callable[[], LiquidAudioRuntime] | None = None) -> FastAPI:
+    """Expose the platform worker protocol with a replaceable runtime for tests."""
+    runtime: LiquidAudioRuntime
+    lock = Lock()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        nonlocal runtime
+        runtime = load() if load else LiquidAudioRuntime(LiquidAudioConfig.load())
+        yield
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get("/health")
+    def health() -> SpeechWorkerHealth:
+        return SpeechWorkerHealth(status="ready", realtime_protocol=SPEECH_PROTOCOL,
+                                  models={runtime.config.name: [str(cap) for cap in CAPABILITIES]})
+
+    @app.post("/internal/speech/transcription")
+    def transcribe(request: SpeechWorkerRequest) -> Transcription:
+        if request.model != runtime.config.name:
+            raise HTTPException(404, "Model is not loaded.")
+        if request.language not in {None, "en"}:
+            raise HTTPException(400, "This deployment accepts English audio.")
+        if not lock.acquire(blocking=False):
+            raise HTTPException(503, "Audio worker is busy.")
+        try:
+            _, wav = decode_media(request.audio.url, {"audio/wav", "audio/x-wav", "audio/wave"})
+            return runtime.transcribe(wav)
+        except (ValueError, RuntimeError) as error:
+            logger.warning("Liquid audio transcription failed (%s)", type(error).__name__)
+            raise HTTPException(502, "Audio model could not transcribe the input.") from error
+        finally:
+            lock.release()
+
+    @app.websocket("/internal/speech/realtime")
+    async def realtime(socket: WebSocket) -> None:
+        if SPEECH_PROTOCOL not in socket.scope.get("subprotocols", []):
+            await socket.close(code=1008)
+            return
+        await socket.accept(subprotocol=SPEECH_PROTOCOL)
+        held = False
+        try:
+            start = WorkerStart.model_validate_json(await asyncio.wait_for(socket.receive_text(), 5))
+            if start.model != runtime.config.name or start.capability not in SESSION_CAPABILITIES:
+                await socket.close(code=1008)
+                return
+            held = lock.acquire(blocking=False)
+            if not held:
+                await socket.close(code=1013)
+                return
+            turn = TurnInput(start.capability, runtime.config.audio_seconds * PCM_RATE * 2)
+            await socket.send_json({"type": "ready"})
+            while (data := turn.push(await socket.receive_text())) is None:
+                pass
+            await _generate(socket, runtime, start.capability, data)
+        except WebSocketDisconnect:
+            return
+        except (TimeoutError, ValueError):
+            await socket.close(code=1008)
+        except RuntimeError as error:
+            logger.warning("Liquid audio generation failed (%s)", type(error).__name__)
+            await socket.close(code=1011)
+        finally:
+            if held:
+                lock.release()
+
+    return app

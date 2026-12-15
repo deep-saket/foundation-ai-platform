@@ -64,6 +64,8 @@ const speechActions = {
   streaming_tts: { label: "Speech synthesis", stream: "streaming_tts" },
   low_latency_tts: { label: "Low-latency speech synthesis", stream: "low_latency_tts" },
   full_duplex_speech: { label: "Speech-to-speech", stream: "full_duplex_speech" },
+  speech_synthesis: { label: "Speech synthesis (single prompt)", stream: "speech_synthesis", singleOnly: true },
+  spoken_reply: { label: "Spoken reply (turn-based)", stream: "spoken_reply" },
 };
 const actionFor = (capability) => Object.keys(speechActions).find((key) =>
   speechActions[key].clip === capability || speechActions[key].stream === capability) || capability;
@@ -78,7 +80,7 @@ function speechRoutes(deployment, action) {
   const profile = caps.includes(spec.stream) ? state.speechCatalog?.realtime[spec.stream] : null;
   // A one-shot session needs only the audio or text the deployed adapter actually consumes.
   const input = clip || profile?.inputs.includes("audio") ? "audio" : profile?.inputs.includes("text") ? "text" : null;
-  return { clip, profile, input, capability: spec.stream };
+  return { clip, profile, input, capability: spec.stream, canStream: Boolean(profile) && !spec.singleOnly };
 }
 
 function selectSpeechPanel(panel) {
@@ -512,7 +514,7 @@ function updateSpeechControls(preferredAction) {
     }
   }
   const routes = speechRoutes(deployment, operation.value);
-  if (!locked && !routes.profile) showSpeechPanel("speech");
+  if (!locked && !routes.canStream) showSpeechPanel("speech");
   const clip = routes.input === "audio";
   $("speech-model").disabled = locked || !ready().some((item) => item.engine === speechEngine);
   operation.disabled = locked || !routes.input;
@@ -523,7 +525,7 @@ function updateSpeechControls(preferredAction) {
   configureAttachment("speech", clip ? [deployment] : [], locked);
   $("run-speech").disabled = locked || Boolean(voice.speech) || !(clip ? attachments.speech : routes.input === "text" && $("speech-text").value.trim());
   $("speech-hint").textContent = !routes.input ? "Select a Ready deployment and supported action." :
-    !routes.profile ? "This deployment handles single input only." : clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize.";
+    !routes.canStream && clip ? "This deployment handles single input only." : clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize.";
   syncSpeechActions();
 }
 
@@ -834,7 +836,7 @@ let realtime = null;
 function syncSpeechActions() {
   const routes = speechRoutes(labDeployment(), $("speech-operation").value);
   $("speech-workspace-toggle").disabled = state.speaking || Boolean(realtime) || !routes.input;
-  $("realtime-workspace-toggle").disabled = state.speaking || Boolean(realtime) || !routes.profile;
+  $("realtime-workspace-toggle").disabled = state.speaking || Boolean(realtime) || !routes.canStream;
   for (const button of document.querySelectorAll("button[data-ready-speech]")) {
     button.disabled = state.speaking || Boolean(realtime);
   }
@@ -869,11 +871,11 @@ function renderSpeechCatalog() {
 }
 
 function updateRealtimeControls(status) {
-  const { profile, input } = speechRoutes(labDeployment(), $("speech-operation").value);
+  const { profile, input, capability, canStream } = speechRoutes(labDeployment(), $("speech-operation").value);
   const live = Boolean(realtime?.ready);
   const canSend = live && !realtime.ended && !realtime.single;
   const text = input === "text";
-  $("realtime-start").disabled = Boolean(realtime) || state.speaking || !profile;
+  $("realtime-start").disabled = Boolean(realtime) || state.speaking || !canStream;
   $("realtime-stop").disabled = !realtime;
   $("realtime-mic").disabled = !canSend || !profile?.inputs.includes("audio") ||
     !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode || Boolean(realtime?.openingMic);
@@ -887,7 +889,8 @@ function updateRealtimeControls(status) {
     (profile ? `Ready: ${labelOf(labDeployment())}` : "Streaming input is not available for this action.");
   if (status) $("speech-session-status").textContent = status;
   $("realtime-hint").textContent = profile?.output === "turn_signal" ?
-    "Start a session, start your microphone, and speak a full phrase. Select End input; some detectors return only one final label." : "";
+    "Start a session, start your microphone, and speak a full phrase. Select End input; some detectors return only one final label." :
+    capability === "spoken_reply" ? "Speak, then select End input to generate your reply. This is not a full-duplex call." : "";
   syncSpeechActions();
 }
 

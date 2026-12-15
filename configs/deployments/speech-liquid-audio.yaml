@@ -1,0 +1,9 @@
+name: LFM2.5-Audio-1.5B
+source: LiquidAI/LFM2.5-Audio-1.5B
+revision: 95d7e5a0ca706151aa7b7989275a902007a04cbe
+memory_gb: 7
+audio_seconds: 30
+max_tokens: 240
+transcription_prompt: Perform ASR.
+synthesis_prompt: Perform TTS. Use the US female voice.
+reply_prompt: Respond with interleaved text and audio.

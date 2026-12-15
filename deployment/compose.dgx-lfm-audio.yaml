@@ -1,0 +1,30 @@
+# Append last so the gateway allowlist includes the new worker.
+services:
+  gateway:
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '${DGX_LFM_AUDIO_WORKER_URLS:-["http://speech-cpu:8000", "http://asr-bridge:8000", "http://unified-asr:8000", "http://vap:8000", "http://qwen-tts:8000", "http://mimi:8000", "http://moshi:8000", "http://tts-bridge:8000", "http://easy-turn:8000", "http://personaplex:8000", "http://lfm-audio:8000"]}'
+    volumes:
+      - ./register_dgx_lfm_audio.py:/app/register_dgx_lfm_audio.py:ro
+  lfm-audio:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.liquid-audio
+    restart: unless-stopped
+    devices: ['nvidia.com/gpu=0']
+    cpus: 4
+    mem_limit: 7g
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '120'
+      OMP_NUM_THREADS: '2'
+    volumes:
+      - lfm-audio-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python3, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+volumes:
+  lfm-audio-weights:

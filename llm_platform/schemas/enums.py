@@ -23,6 +23,8 @@ class Capability(StrEnum):
     STREAMING_TTS = "streaming_tts"
     LOW_LATENCY_TTS = "low_latency_tts"
     FULL_DUPLEX_SPEECH = "full_duplex_speech"
+    SPEECH_SYNTHESIS = "speech_synthesis"
+    SPOKEN_REPLY = "spoken_reply"
 
 
 class ModelStatus(StrEnum):

@@ -29,6 +29,11 @@ Existing clip VAD and ASR continue to use the
 | `streaming_tts` | Incremental text | Audio chunks |
 | `low_latency_tts` | Short text | Audio chunks |
 | `full_duplex_speech` | Audio while output is playing | Concurrent audio chunks |
+| `speech_synthesis` | One text prompt followed by `end_input` | Audio chunks |
+| `spoken_reply` | One audio turn followed by `end_input` | Audio chunks |
+
+The last two profiles are turn-based, not full duplex. See
+[LFM2.5-Audio on DGX Spark](DGX_LFM_AUDIO.md) for an implementation.
 
 Unified ASR models can advertise both `transcription` (clip HTTP) and
 `streaming_asr` (WebSocket) on a single registry entry. The low-latency TTS

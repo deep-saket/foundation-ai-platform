@@ -101,6 +101,8 @@ def start(socket, capability, deployment_id=None, key=KEY):
     ("streaming_tts", {"type": "audio_output", "data": "AAA="}),
     ("low_latency_tts", {"type": "audio_output", "data": "AAA="}),
     ("full_duplex_speech", {"type": "audio_output", "data": "AAA="}),
+    ("speech_synthesis", {"type": "audio_output", "data": "AAA="}),
+    ("spoken_reply", {"type": "audio_output", "data": "AAA="}),
 ])
 def test_realtime_routes_all_profiles(platform, capability, event):
     app, client, adapter, _ = platform
