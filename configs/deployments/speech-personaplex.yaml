@@ -1,0 +1,8 @@
+name: NVIDIA PersonaPlex
+family: personaplex
+source: nvidia/personaplex-7b-v1
+revision: fdaf4090a61cb315c138a1faee287ffd6c716309
+capability: full_duplex_speech
+device: cuda
+voice: NATF2
+role: You are a helpful assistant. Answer the user's questions concisely.

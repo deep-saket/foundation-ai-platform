@@ -502,10 +502,26 @@ function updateLabControls() {
   configureAttachment("lab", mode === "single" ? [primary] : [primary, find($("lab-secondary").value)], state.running);
 }
 
+function renderSpeechRoutes(deployment) {
+  const details = $("speech-route-details");
+  const list = $("speech-route-list");
+  const entry = state.speechCatalog?.deployments?.find((item) => item.deployment_id === deployment?.deployment_id);
+  details.hidden = !entry;
+  const routes = Object.entries(entry?.routes || {});
+  list.replaceChildren(...routes.map(([capability, route]) => {
+    const item = node("li");
+    item.append(node("strong", `${actionLabel(actionFor(capability))}: `),
+      node("code", `${route.method} ${route.path}`),
+      node("span", ` (${capability}; ${route.inputs.join(" / ")} → ${route.output})`));
+    return item;
+  }));
+}
+
 function updateSpeechControls(preferredAction) {
   const operation = $("speech-operation");
   const locked = state.speaking || Boolean(realtime);
   const deployment = labDeployment();
+  renderSpeechRoutes(deployment);
   if (!locked) {
     const actions = modelActions(modelOf(deployment)).map((action) => [action, actionLabel(action), !speechRoutes(deployment, action).input]);
     options(operation, actions, "No supported actions");
@@ -597,11 +613,12 @@ async function refresh(quiet = false) {
   state.refreshing = true;
   try {
     Object.assign(state, await api("/v1/console/overview"));
-    if (!state.speechCatalog) {
+    if (!state.speechCatalog || state.speechCatalog.deployments) {
       try {
         state.speechCatalog = await api("/v1/audio/capabilities");
       } catch (error) {
         if (error.status !== 404) throw error;
+        state.speechCatalog = null;
       }
     }
     $("connection").textContent = "Gateway connected";
@@ -851,10 +868,17 @@ function renderSpeechCatalog() {
     row.insertCell().append(node("strong", group.name), node("span", group.capabilities.join(" · "), "subline"));
     for (const kind of ["primary", "alternative"]) {
       const name = group[kind];
-      const target = group.capabilities.map(actionFor).map((action) => ({
-        action, deployment: ready().find((deployment) => deployment.engine === speechEngine &&
-          modelOf(deployment).name === name && speechRoutes(deployment, action).input),
-      })).find(({ deployment }) => deployment);
+      const cell = row.insertCell();
+      if (!name) {
+        cell.textContent = "—";
+        continue;
+      }
+      const target = group.capabilities.map((capability) => {
+        const action = actionFor(capability);
+        return { action, deployment: ready().find((deployment) => deployment.engine === speechEngine &&
+          modelOf(deployment).name === name && modelOf(deployment).capabilities.includes(capability) &&
+          speechRoutes(deployment, action).input) };
+      }).find(({ deployment }) => deployment);
       const label = node("button", name);
       label.type = "button";
       label.disabled = !target || state.speaking || Boolean(realtime);
@@ -862,8 +886,7 @@ function renderSpeechCatalog() {
         label.dataset.readySpeech = "";
         label.addEventListener("click", () => openSpeech(target.action, target.deployment.deployment_id));
       }
-      const cell = row.insertCell();
-      cell.append(label, node("span", target ? "Ready in registry" : "Not deployed", "subline"));
+      cell.append(label, node("span", target ? "Ready in registry" : "Not ready for this action", "subline"));
       cell.append(node("span", group[`${kind}_note`], "subline"));
     }
   }

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+models/*
+!models/README.md
+run/*
+!run/.gitkeep
+vendor/*
+!vendor/README.md
+

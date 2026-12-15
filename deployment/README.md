@@ -24,7 +24,13 @@ Dockerfile for building the FastAPI gateway container image.
 docker build -f deployment/Dockerfile.gateway -t foundation-ai-gateway .
 
 # Run the gateway container
-docker run -p 8000:8000 foundation-ai-gateway
+docker run --rm -p 8000:8000 \
+  -e LLM_PLATFORM_API_KEY="$(openssl rand -hex 32)" \
+  -e LLM_PLATFORM__GATEWAY__HOST=0.0.0.0 \
+  foundation-ai-gateway
 ```
 
-The gateway can also be run as part of the full stack using the root `docker-compose.yml`, which orchestrates the gateway alongside the vLLM serving container.
+The gateway can also be run with the root `docker-compose.yml`. Copy
+`.env.example` to `.env`, generate unique gateway and vLLM API keys, and enable
+the `cuda` profile when the local Docker host supports NVIDIA GPUs. TLS, rate
+limiting, and user-level authorization must be supplied by an upstream proxy.

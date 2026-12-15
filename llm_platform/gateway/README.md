@@ -6,6 +6,12 @@ FastAPI-based HTTP gateway exposing the platform's model management, chat comple
 
 ## Files & Classes
 
+### `speech.py` — Audio Routes
+
+`POST /v1/audio/vad` returns voiced intervals. `POST /v1/audio/transcriptions`
+returns an ASR transcript. Both accept an inline PCM WAV and an optional
+deployment ID. See the [speech API and deployment guide](../../deployment/DGX_SPEECH.md).
+
 ### `app.py` — Application Factory
 
 | Function | Signature | Use Case |

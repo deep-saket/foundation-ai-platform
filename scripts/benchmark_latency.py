@@ -1,7 +1,8 @@
-import time
-import requests
-import statistics
 import json
+import statistics
+import time
+
+import requests
 
 API_URL = "http://127.0.0.1:8000/chat/completions"
 
@@ -28,7 +29,7 @@ def run_benchmark():
         for run_idx in range(4):
             print(f"  [Run {run_idx + 1}/4] (10 prompts)")
             
-            for i in range(10):
+            for _ in range(10):
                 payload = {
                     "capability": capability,
                     "messages": [{"role": "user", "content": prompt}],

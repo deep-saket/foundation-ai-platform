@@ -1,0 +1,10 @@
+FROM foundation-gemma-e2b-vllm:multimodal
+ARG PERSONAPLEX_SOURCE=5eaf65760b25b076478166b62a7b84c44bb81124
+RUN mkdir /opt/personaplex && curl -fsSL "https://codeload.github.com/NVIDIA/personaplex/tar.gz/${PERSONAPLEX_SOURCE}" | tar -xz --strip-components=1 -C /opt/personaplex \
+    && python3 -m pip install --no-cache-dir --no-deps /opt/personaplex/moshi \
+    && python3 -m pip install --no-cache-dir 'av==16.1.0' 'sphn>=0.1.4,<0.2' 'sentencepiece>=0.2,<0.3' 'einops>=0.7,<0.9'
+WORKDIR /app
+COPY llm_platform ./llm_platform
+COPY configs/deployments/speech-personaplex.yaml ./configs/deployments/speech-personaplex.yaml
+ENTRYPOINT ["python3", "-m", "uvicorn"]
+CMD ["llm_platform.serving.personaplex_worker:create_personaplex_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "24000", "--ws-max-queue", "8", "--ws-per-message-deflate", "false"]

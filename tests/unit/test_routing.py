@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from llm_platform.routing.router import CapabilityRouter
-from llm_platform.schemas.enums import Capability, DeploymentStatus, LifecycleState, ModelStatus
+from llm_platform.schemas.enums import (
+    Capability,
+    DeploymentStatus,
+    LifecycleState,
+    ModelStatus,
+)
 from llm_platform.schemas.registry import DeploymentRecord, LifecycleRecord, ModelRecord
 from llm_platform.schemas.routing import RouteRequest
 

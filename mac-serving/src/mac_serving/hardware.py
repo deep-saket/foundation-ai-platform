@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import platform
 import re
 import subprocess
+from dataclasses import asdict, dataclass
 
 
 def _run(*command: str) -> str:

@@ -15,7 +15,10 @@ from llm_platform.database.models import Base
 from llm_platform.database.session import DatabaseSessionManager
 from llm_platform.schemas.config import DatabaseConfig, PlatformConfig, ServingConfig
 from llm_platform.schemas.gateway import ChatCompletionRequest, ChatMessage
-from llm_platform.schemas.registry import DeploymentCreateRequest, ModelRegistrationRequest
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    ModelRegistrationRequest,
+)
 
 
 def build_config(database_path: Path, placement: str) -> PlatformConfig:

@@ -29,11 +29,6 @@ Existing clip VAD and ASR continue to use the
 | `streaming_tts` | Incremental text | Audio chunks |
 | `low_latency_tts` | Short text | Audio chunks |
 | `full_duplex_speech` | Audio while output is playing | Concurrent audio chunks |
-| `speech_synthesis` | One text prompt followed by `end_input` | Audio chunks |
-| `spoken_reply` | One audio turn followed by `end_input` | Audio chunks |
-
-The last two profiles are turn-based, not full duplex. See
-[LFM2.5-Audio on DGX Spark](DGX_LFM_AUDIO.md) for an implementation.
 
 Unified ASR models can advertise both `transcription` (clip HTTP) and
 `streaming_asr` (WebSocket) on a single registry entry. The low-latency TTS
@@ -129,3 +124,17 @@ gateway event contracts, and loopback worker handshake. Before enabling a
 real model, test its native event mapping, silence, backpressure, cancellation,
 and reconnection. Benchmark interim/final ASR latency, turn prediction
 accuracy, first audio latency, and interruption response separately.
+
+## Discover exact routes before integrating
+
+Call the authenticated `GET /v1/audio/capabilities` on the gateway. The
+`realtime` section describes protocol contracts, `groups` is a research
+catalog, and `deployments` lists exact registered speech workers and routes.
+Choose a `registry_ready` entry with the capability, transport, and input/output
+you need. Pin its `deployment_id` in your POST request or WebSocket start
+message. Registry readiness is not an end-to-end inference check.
+
+For LFM2.5-Audio, use `spoken_reply` for audio-to-audio and
+`speech_synthesis` for one text prompt to speech. Both use the realtime
+WebSocket but are turn-based: send `end_input` before expecting audio.
+`full_duplex_speech` is a separate capability, not an alias for spoken replies.

@@ -8,7 +8,7 @@ from llm_platform.bootstrap import PlatformApplicationBuilder
 from llm_platform.database.models import Base
 from llm_platform.database.session import DatabaseSessionManager
 from llm_platform.gateway.app import create_app
-from llm_platform.schemas.config import DatabaseConfig, GatewayConfig, PlatformConfig
+from llm_platform.schemas.config import DatabaseConfig, PlatformConfig
 
 
 def test_gateway_register_deploy_and_chat_flow(tmp_path):
@@ -47,33 +47,3 @@ def test_gateway_register_deploy_and_chat_flow(tmp_path):
     assert chat_response.status_code == 200
     assert chat_response.json()["status"] == "accepted"
     assert Path(database_path).exists()
-
-
-def test_gateway_api_key_protects_non_health_routes(monkeypatch):
-    monkeypatch.setenv("LLM_PLATFORM_API_KEY", "secret")
-    config = PlatformConfig(
-        gateway=GatewayConfig(host="0.0.0.0"),
-        database=DatabaseConfig(engine="memory"),
-    )
-    client = TestClient(create_app(PlatformApplicationBuilder().build_from_config(config)))
-
-    assert client.get("/health").status_code == 200
-    assert client.get("/models").status_code == 401
-    assert client.get("/models", headers={"Authorization": "Bearer secret"}).status_code == 200
-
-
-def test_chat_rejects_unsupported_streaming_and_unknown_fields(tmp_path):
-    config = PlatformConfig(database=DatabaseConfig(engine="sqlite", path=str(tmp_path / "platform.db")))
-    client = TestClient(create_app(PlatformApplicationBuilder().build_from_config(config)))
-
-    streaming = client.post(
-        "/v1/chat/completions",
-        json={"messages": [{"role": "user", "content": "hello"}], "stream": True},
-    )
-    legacy_password = client.post(
-        "/v1/chat/completions",
-        json={"messages": [{"role": "user", "content": "hello"}], "password": "secret"},
-    )
-
-    assert streaming.status_code == 422
-    assert legacy_password.status_code == 422

@@ -33,7 +33,7 @@ class SpeechCandidateGroup(BaseModel):
     name: str
     capabilities: list[Capability] = Field(min_length=1)
     primary: str
-    alternative: str
+    alternative: str | None = None
     primary_source: HttpUrl | None = None
     alternative_source: HttpUrl | None = None
     primary_note: str = ""

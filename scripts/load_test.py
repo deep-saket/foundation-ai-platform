@@ -1,8 +1,10 @@
-import asyncio
-import httpx
-import time
-import json
 import argparse
+import asyncio
+import json
+import time
+
+import httpx
+
 
 async def make_request(client, capability, index):
     url = "http://localhost:8000/v1/chat/completions"

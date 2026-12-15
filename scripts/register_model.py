@@ -25,7 +25,7 @@ def main() -> None:
     application = PlatformApplicationBuilder().build_from_file(args.config)
     with Path(args.model_yaml).open("r", encoding="utf-8") as handle:
         payload = yaml.safe_load(handle) or {}
-    models = payload["models"] if "models" in payload else [payload]
+    models = payload.get("models", [payload])
     for item in models:
         model = application.model_management_service.register_model(ModelRegistrationRequest(**item))
         print(f"registered model_id={model.id} name={model.name} engine={model.engine}")

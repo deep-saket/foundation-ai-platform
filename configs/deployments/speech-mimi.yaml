@@ -1,0 +1,14 @@
+models:
+  - name: Kyutai semantic VAD
+    family: kyutai-stt
+    source: kyutai/stt-1b-en_fr-candle
+    revision: 095e38f6242006a93c2541149b181988397f5c7c
+    capability: turn_projection
+    device: cuda
+  - name: Moshi
+    family: moshi
+    source: kyutai/moshiko-pytorch-bf16
+    revision: 2bfc9ae6e89079a5cc7ed2a68436010d91a3d289
+    capability: full_duplex_speech
+    device: cuda
+enabled: []

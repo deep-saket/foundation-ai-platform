@@ -1,0 +1,37 @@
+# Add after the Gemma, baseline speech, and CPU candidate overlays.
+services:
+  nemo-asr:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.nemo-asr
+    cpus: 6
+    mem_limit: 6g
+    restart: unless-stopped
+    command: ["serve", "--asr-model", "/models/model.gguf", "--asr.backend.gpu", "-1", "--host", "0.0.0.0", "--port", "8000", "--no-ui"]
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8000/ready']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+  asr-bridge:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.gateway
+    restart: unless-stopped
+    environment:
+      FOUNDATION_NATIVE_ASR__MODEL_IDS: '["nemotron-streaming-en"]'
+    command: ["uvicorn", "llm_platform.serving.asr_bridge:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "24000", "--ws-max-queue", "8", "--ws-per-message-deflate", "false"]
+    depends_on:
+      nemo-asr:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+  gateway:
+    volumes:
+      - ./register_dgx_native_asr.py:/app/register_dgx_native_asr.py:ro
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000", "http://asr-bridge:8000"]'

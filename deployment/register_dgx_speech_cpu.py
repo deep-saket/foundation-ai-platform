@@ -2,10 +2,7 @@
 
 from llm_platform.bootstrap import PlatformApplicationBuilder
 from llm_platform.schemas.enums import DeploymentStatus, EngineType
-from llm_platform.schemas.registry import (
-    DeploymentCreateRequest,
-    ModelRegistrationRequest,
-)
+from llm_platform.schemas.registry import DeploymentCreateRequest, ModelRegistrationRequest
 from llm_platform.serving.speech_cpu import CPUCatalog
 
 

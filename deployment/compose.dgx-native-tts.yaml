@@ -1,0 +1,97 @@
+# Append after compose.dgx-mimi.yaml; private runtimes are opt-in.
+services:
+  gateway:
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000", "http://asr-bridge:8000", "http://unified-asr:8000", "http://vap:8000", "http://qwen-tts:8000", "http://mimi:8000", "http://moshi:8000", "http://tts-bridge:8000", "http://easy-turn:8000", "http://personaplex:8000"]'
+  personaplex:
+    profiles: [gated-duplex]
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.personaplex
+    devices: ['nvidia.com/gpu=0']
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_TOKEN_PATH: /run/secrets/personaplex_hf_token
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+    volumes:
+      - speech-personaplex-weights:/cache/huggingface
+    secrets: [personaplex_hf_token]
+  easy-turn:
+    profiles: [easy-turn]
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.easy-turn
+    devices: ['nvidia.com/gpu=0']
+    restart: unless-stopped
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+    volumes:
+      - native-tts-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python3, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+  tts-bridge:
+    profiles: [native-tts]
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.native-tts-bridge
+    restart: unless-stopped
+    environment:
+      FOUNDATION_NATIVE_TTS__ENABLED: '["CosyVoice 3", "MOSS-TTS-Realtime"]'
+  cosyvoice:
+    profiles: [native-tts]
+    image: vllm/vllm-omni@sha256:170d323159f5992ec11822b36fd9157b7299c7f4e4dc718c747e24fcd13758cc
+    devices: ['nvidia.com/gpu=0']
+    shm_size: 2gb
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+      XDG_CACHE_HOME: /cache/cosyvoice
+      DGX_COSYVOICE_MODEL: FunAudioLLM/Fun-CosyVoice3-0.5B-2512
+      DGX_COSYVOICE_REVISION: 29e01c4e8d000f4bcd70751be16fa94bf3d85a18
+      DGX_COSYVOICE_TOKENIZER_SHA256: 23236a74175dbdda47afc66dbadd5bcb41303c467a57c261cb8539ad9db9208d
+    volumes:
+      - native-tts-weights:/cache/huggingface
+      - ./start_cosyvoice.py:/opt/start_cosyvoice.py:ro
+    entrypoint: [python3, /opt/start_cosyvoice.py]
+    command:
+      - --omni
+      - --trust-remote-code
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8080'
+      - --stage-overrides
+      - '{"0":{"gpu_memory_utilization":0.08,"max_num_seqs":1,"enforce_eager":true},"1":{"gpu_memory_utilization":0.06,"max_num_seqs":1}}'
+      - --stage-init-timeout
+      - '1800'
+  moss-tts:
+    profiles: [native-tts]
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.moss-tts
+    devices: ['nvidia.com/gpu=0']
+    shm_size: 2gb
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+      DGX_MOSS_MODEL: OpenMOSS-Team/MOSS-TTS-Realtime
+      DGX_MOSS_REVISION: 42e27c5722254347ee2f0fc72bc9ef35fa14cc6f
+      DGX_MOSS_CODEC: OpenMOSS-Team/MOSS-Audio-Tokenizer
+      DGX_MOSS_CODEC_REVISION: 3cd226ba2947efa357ef453bcad111b6eafba782
+    volumes:
+      - native-tts-weights:/cache/huggingface
+volumes:
+  native-tts-weights:
+  speech-personaplex-weights:
+secrets:
+  personaplex_hf_token:
+    file: ${DGX_PERSONAPLEX_HF_TOKEN_FILE:-/run/foundation-secrets/personaplex-hf-token}

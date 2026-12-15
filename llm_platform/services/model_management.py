@@ -15,13 +15,13 @@ from llm_platform.interfaces.registry import IRegistry
 from llm_platform.interfaces.speech_server import ISpeechServer
 from llm_platform.schemas.enums import DeploymentStatus, EngineType, ModelStatus
 from llm_platform.schemas.modalities import deployment_modalities
+from llm_platform.utils.errors import ValidationError
 from llm_platform.schemas.registry import (
     DeploymentCreateRequest,
     DeploymentRecord,
     ModelRecord,
     ModelRegistrationRequest,
 )
-from llm_platform.utils.errors import ValidationError
 
 
 class ModelManagementService:

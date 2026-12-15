@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 import os
-from pathlib import Path
 import shutil
+from collections.abc import Sequence
+from pathlib import Path
+from typing import BinaryIO
 
 from .config import AppConfig
 
@@ -80,7 +81,7 @@ class LlamaCppBackend:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         self.process: asyncio.subprocess.Process | None = None
-        self._log_handle: object | None = None
+        self._log_handle: BinaryIO | None = None
 
     @property
     def running(self) -> bool:
@@ -102,7 +103,11 @@ class LlamaCppBackend:
             env=env,
             start_new_session=True,
         )
-        await self._wait_until_ready()
+        try:
+            await self._wait_until_ready()
+        except BaseException:
+            await self.stop()
+            raise
 
     async def _wait_until_ready(self) -> None:
         import httpx
@@ -135,7 +140,7 @@ class LlamaCppBackend:
                 await process.wait()
         self.process = None
         if self._log_handle is not None:
-            self._log_handle.close()  # type: ignore[attr-defined]
+            self._log_handle.close()
             self._log_handle = None
 
 

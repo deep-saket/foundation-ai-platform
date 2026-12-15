@@ -1,7 +1,8 @@
-import time
-import requests
 import os
 import sys
+import time
+
+import requests
 
 # Get API key from environment variable
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")

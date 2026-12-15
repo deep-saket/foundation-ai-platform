@@ -19,6 +19,24 @@ IModelServer (interface)
 
 ## Files & Classes
 
+### Speech Serving
+
+`speech_client.py` implements `ISpeechServer` and binds registry deployments
+to a trusted private worker origin. `speech_worker.py` provides the reference
+CPU implementation with pinned Silero VAD and Whisper, without importing
+inference dependencies in the gateway. Unavailable workers surface as backend
+failures rather than entering the chat cold-start path. See
+[DGX Speech Serving](../../deployment/DGX_SPEECH.md) for configuration,
+failure modes, and GPU-free tests.
+
+Native worker images isolate model dependencies from the gateway. The ASR
+bridge translates vendor WebSocket messages, while the unified NeMo worker
+holds decoder state per session. Native TTS, turn detection, and duplex
+workers normalize events to the same PCM and JSON contract. Add models by
+pinning their checkpoints and worker configuration, probing the private
+runtime, then enrolling the exact capabilities exposed by that runtime. See
+the [DGX candidate rollout](../../deployment/DGX_SPEECH_CANDIDATES.md).
+
 ### `factory.py` — `build_model_server`
 
 Factory function that translates `ServingConfig.implementation` into a concrete `IModelServer`.

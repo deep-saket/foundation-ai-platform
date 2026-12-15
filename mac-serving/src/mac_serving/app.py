@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import hmac
 import os
 import time
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
-import httpx
 
 from . import __version__
 from .backend import LlamaCppBackend
@@ -29,6 +30,16 @@ HOP_BY_HOP = {
     "upgrade",
     "content-length",
 }
+
+
+def upstream_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Remove transport headers and the control-plane credential."""
+    return {
+        key: value
+        for key, value in headers.items()
+        if key.lower() not in HOP_BY_HOP
+        and key.lower() not in {"host", "authorization"}
+    }
 
 
 class Metrics:
@@ -157,7 +168,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     async def verify_api_key(request: Request) -> None:
         expected = os.getenv(settings.server.api_key_env)
-        if expected and request.headers.get("authorization") != f"Bearer {expected}":
+        supplied = request.headers.get("authorization", "")
+        if expected and not hmac.compare_digest(supplied, f"Bearer {expected}"):
             raise HTTPException(status_code=401, detail="invalid API key")
 
     async def stream_and_close(response: httpx.Response) -> AsyncIterator[bytes]:
@@ -170,11 +182,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @app.api_route("/v1/{path:path}", methods=["GET", "POST", "DELETE"])
     async def proxy_v1(path: str, request: Request) -> StreamingResponse:
         await verify_api_key(request)
-        headers = {
-            key: value
-            for key, value in request.headers.items()
-            if key.lower() not in HOP_BY_HOP and key.lower() != "host"
-        }
+        headers = upstream_headers(request.headers)
         upstream_request = app.state.client.build_request(
             request.method,
             f"/v1/{path}",

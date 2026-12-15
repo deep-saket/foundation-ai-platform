@@ -8,8 +8,16 @@ from llm_platform.database.repositories import (
 )
 from llm_platform.lifecycle.manager import SimpleLifecycleManager
 from llm_platform.registry.service import RegistryService
-from llm_platform.schemas.enums import Capability, DeploymentStatus, LifecycleState, ModelStatus
-from llm_platform.schemas.registry import DeploymentCreateRequest, ModelRegistrationRequest
+from llm_platform.schemas.enums import (
+    Capability,
+    DeploymentStatus,
+    LifecycleState,
+    ModelStatus,
+)
+from llm_platform.schemas.registry import (
+    DeploymentCreateRequest,
+    ModelRegistrationRequest,
+)
 from llm_platform.services.model_management import ModelManagementService
 from llm_platform.serving.fake_model_server import FakeModelServer
 

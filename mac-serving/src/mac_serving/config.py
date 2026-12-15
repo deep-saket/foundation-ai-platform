@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +71,7 @@ class AppConfig:
         return f"http://{self.server.backend_host}:{self.server.backend_port}"
 
 
-def _section(data: dict[str, object], name: str) -> dict[str, object]:
+def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
     value = data.get(name, {})
     if not isinstance(value, dict):
         raise ValueError(f"[{name}] must be a TOML table")

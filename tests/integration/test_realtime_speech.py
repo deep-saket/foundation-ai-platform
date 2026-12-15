@@ -146,7 +146,9 @@ def test_realtime_rejects_untrusted_connections_and_unavailable_workers(platform
     _, client, _, health = platform
     catalog = client.get("/v1/audio/capabilities", headers=HEADERS).json()
     assert set(catalog["realtime"]) == set(REALTIME_PROFILES)
-    assert len(catalog["groups"]) == 8
+    assert catalog["deployments"] == []
+    assert any(group["capabilities"] == ["spoken_reply"] and group["alternative"] is None
+               for group in catalog["groups"])
     model = register(client, ["streaming_asr"])
     assert deploy(client, model, "http://another.test:8000").status_code == 400
     health["realtime_protocol"] = None
@@ -162,6 +164,26 @@ def test_realtime_rejects_untrusted_connections_and_unavailable_workers(platform
             with pytest.raises(WebSocketDisconnect) as closed:
                 socket.receive_json()
             assert closed.value.code == 1008 and expected_reason in closed.value.reason
+
+
+def test_speech_discovery_returns_exact_registered_routes_not_worker_urls(platform):
+    _, client, _, health = platform
+    advertised = health["models"]["test-model"]
+    advertised.append("transcription")
+    model_id = register(client, ["transcription", "speech_synthesis", "spoken_reply"])
+    deployment_id = deploy(client, model_id).json()["deployment"]["deployment_id"]
+    response = client.get("/v1/audio/capabilities", headers=HEADERS)
+    assert response.status_code == 200
+    assert "speech.test" not in response.text
+    [deployment] = response.json()["deployments"]
+    assert deployment["deployment_id"] == deployment_id
+    assert deployment["model_id"] == model_id
+    assert deployment["registry_ready"] is True
+    assert deployment["routes"] == {
+        "transcription": {"method": "POST", "path": "/v1/audio/transcriptions", "inputs": ["audio"], "output": "text"},
+        "speech_synthesis": {"method": "WS", "path": "/v1/audio/realtime", "inputs": ["text"], "output": "audio"},
+        "spoken_reply": {"method": "WS", "path": "/v1/audio/realtime", "inputs": ["audio"], "output": "audio"},
+    }
 
 
 @pytest.mark.parametrize("bad_packet", [

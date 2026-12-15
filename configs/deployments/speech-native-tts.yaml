@@ -1,0 +1,15 @@
+enabled: []
+models:
+  - name: CosyVoice 3
+    source: FunAudioLLM/Fun-CosyVoice3-0.5B-2512
+    revision: 29e01c4e8d000f4bcd70751be16fa94bf3d85a18
+    origin: http://cosyvoice:8080
+    protocol: omni
+    reference_path: /opt/voices/cosy-demo.wav
+    reference_sha256: c7b31d6dbe7cc6a716dded00550db5b50940bf209e424e4ad207b12e657c8ff6
+    reference_text: "\u5E0C\u671B\u4F60\u4EE5\u540E\u80FD\u591F\u505A\u7684\u6BD4\u6211\u8FD8\u597D\u5466\u3002"
+  - name: MOSS-TTS-Realtime
+    source: OpenMOSS-Team/MOSS-TTS-Realtime
+    revision: 42e27c5722254347ee2f0fc72bc9ef35fa14cc6f
+    origin: http://moss-tts:8080
+    protocol: moss

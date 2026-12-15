@@ -1,9 +1,9 @@
-from pathlib import Path
 import asyncio
+from pathlib import Path
 
 import httpx
 
-from mac_serving.app import create_app
+from mac_serving.app import create_app, upstream_headers
 from mac_serving.config import (
     AppConfig,
     EngineConfig,
@@ -53,3 +53,15 @@ def test_api_key_is_checked_before_proxying(tmp_path: Path, monkeypatch) -> None
     response = asyncio.run(exercise())
 
     assert response.status_code == 401
+
+
+def test_control_plane_credentials_are_not_forwarded() -> None:
+    headers = upstream_headers(
+        {
+            "Authorization": "Bearer control-plane-secret",
+            "Host": "127.0.0.1:8080",
+            "Content-Type": "application/json",
+        }
+    )
+
+    assert headers == {"Content-Type": "application/json"}

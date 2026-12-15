@@ -1,0 +1,39 @@
+# Optional after compose.dgx-asr.yaml. No host ports; does not replace Gemma.
+services:
+  voxtral-asr:
+    image: foundation-gemma-e2b-vllm:multimodal
+    restart: unless-stopped
+    shm_size: 4gb
+    devices: ['nvidia.com/gpu=0']
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+    volumes:
+      - model-weights:/cache/huggingface
+    command:
+      - mistralai/Voxtral-Mini-4B-Realtime-2602
+      - --revision
+      - 2769294da9567371363522aac9bbcfdd19447add
+      - --tokenizer-mode
+      - mistral
+      - --config-format
+      - mistral
+      - --load-format
+      - mistral
+      - --enforce-eager
+      - --max-model-len
+      - '4096'
+      - --max-num-seqs
+      - '2'
+      - --gpu-memory-utilization
+      - '0.18'
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 25m
+  asr-bridge:
+    environment:
+      FOUNDATION_NATIVE_ASR__MODEL_IDS: '["nemotron-streaming-en", "voxtral-realtime"]'

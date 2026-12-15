@@ -1,0 +1,14 @@
+models:
+  - name: Nemotron Labs Unified ASR 0.6B
+    family: nemotron
+    source: nvidia/nemotron-labs-unified-asr-0.6b
+    file: nemotron-labs-unified-asr-0.6b.nemo
+    revision: 023ce907267a09a308a5cb69239447cb3d0c1597
+    language_prompt: true
+  - name: Parakeet Unified English 0.6B
+    family: parakeet
+    source: nvidia/parakeet-unified-en-0.6b
+    file: parakeet-unified-en-0.6b.nemo
+    revision: fe53cd885760c96b6a5f51a0bfd362cb4584a98b
+    language: en
+threads: 6

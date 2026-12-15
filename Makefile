@@ -1,12 +1,16 @@
-PYTHON ?= $(shell command -v python3.13 || command -v python3.12 || command -v python3)
+UV ?= uv
 
-.PHONY: init test
+.PHONY: init test lint check
 
 init:
-	$(PYTHON) -c "import sys; sys.exit('Python 3.12+ is required.') if sys.version_info < (3, 12) else None"
-	$(PYTHON) -m pip install -e '.[dev]'
-	$(PYTHON) scripts/bootstrap.py
+	$(UV) sync --extra dev
+	$(UV) run python scripts/bootstrap.py
 
 test:
-	$(PYTHON) -c "import sys; sys.exit('Python 3.12+ is required.') if sys.version_info < (3, 12) else None"
-	$(PYTHON) -m pytest
+	$(UV) run --extra dev pytest
+
+lint:
+	$(UV) run --extra dev ruff check llm_platform scripts tests alembic mac-serving/src mac-serving/tests diffusion-serving/src diffusion-serving/tests
+	$(UV) run --extra dev mypy llm_platform mac-serving/src diffusion-serving/src
+
+check: lint test

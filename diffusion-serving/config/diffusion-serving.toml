@@ -1,0 +1,28 @@
+[server]
+host = "127.0.0.1"
+port = 8090
+startup_timeout_seconds = 900
+
+[model]
+path = "../models/mlx-community--diffusiongemma-26B-A4B-it-4bit"
+source = "mlx-community/diffusiongemma-26B-A4B-it-4bit"
+alias = "diffusiongemma-26B-A4B-it"
+context_size = 32768
+max_tokens = 512
+vision = true
+
+[engine]
+binary = "../vendor/mlx-serve/mlx-serve"
+runtime_version = "26.10.1"
+temperature = 0.0
+stall_timeout_seconds = 600
+os_reserve_gib = 8
+
+[footprint]
+estimated_weight_gib = 15.43
+workspace_gib = 6.0
+layers = 30
+kv_heads = 8
+head_dim = 256
+kv_element_bytes = 2.0
+

@@ -1,0 +1,20 @@
+models:
+  - id: nemotron-streaming-en
+    name: NVIDIA Nemotron Speech Streaming 0.6B
+    family: nemotron
+    version: "ebe59e5a817142986528bbbee5dba8db7b38ed50"
+    origin: http://nemo-asr:8000
+    protocol: nemo_cpp
+    native_name: model.gguf
+    language: en
+    placement: cpu
+    memory_gb: 4
+  - id: voxtral-realtime
+    name: Voxtral Mini 4B Realtime
+    family: voxtral
+    version: "2769294da9567371363522aac9bbcfdd19447add"
+    origin: http://voxtral-asr:8000
+    protocol: vllm_realtime
+    native_name: mistralai/Voxtral-Mini-4B-Realtime-2602
+    placement: cuda
+    memory_gb: 22

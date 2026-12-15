@@ -1,0 +1,12 @@
+FROM foundation-gemma-e2b-vllm:multimodal
+ARG EASY_TURN_SOURCE=fe175eaa8442c9a0834acf29f8640ee74c2aceca
+RUN python3 -m pip install --no-cache-dir 'transformers==4.53.3' 'peft==0.17.0' 'openai-whisper==20250625' 'gxl-ai-utils==1.6.1' 'scikit-learn>=1.5,<2'
+RUN mkdir /opt/easy && curl -fsSL "https://codeload.github.com/ASLP-lab/Easy-Turn/tar.gz/${EASY_TURN_SOURCE}" | tar -xz --strip-components=1 -C /opt/easy
+# The upstream fork imports typing aliases from Torch's private convolution module.
+RUN sed -i 's/from torch.nn.modules.conv import _ConvNd, _size_2_t, Union, _pair, Tensor, Optional/from typing import Optional, Union\nfrom torch import Tensor\nfrom torch.nn.modules.conv import _ConvNd, _size_2_t, _pair/' /opt/easy/Easy_Turn/examples/wenetspeech/whisper/wenet/squeezeformer/conv2d.py
+ENV PYTHONPATH=/opt/easy/Easy_Turn/examples/wenetspeech/whisper
+WORKDIR /app
+COPY llm_platform ./llm_platform
+COPY configs/deployments/speech-easy-turn.yaml ./configs/deployments/speech-easy-turn.yaml
+ENTRYPOINT ["python3", "-m", "uvicorn"]
+CMD ["llm_platform.serving.easy_turn:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "24000", "--ws-max-queue", "8", "--ws-per-message-deflate", "false"]

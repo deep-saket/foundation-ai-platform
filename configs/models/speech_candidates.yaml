@@ -63,3 +63,13 @@ groups:
     alternative_source: https://github.com/kyutai-labs/moshi
     primary_note: Optional conditioned duplex worker; gated NVIDIA weights need authorized access
     alternative_note: Native Mimi PCM bridge with one active conversation per worker
+  - name: Speech-to-speech reply (turn-based)
+    capabilities: [spoken_reply]
+    primary: LFM2.5-Audio-1.5B
+    primary_source: https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B
+    primary_note: Takes one audio turn; generates a spoken reply only after End input
+  - name: Speech synthesis (single prompt)
+    capabilities: [speech_synthesis]
+    primary: LFM2.5-Audio-1.5B
+    primary_source: https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B
+    primary_note: Synthesizes one submitted text prompt; not duplex

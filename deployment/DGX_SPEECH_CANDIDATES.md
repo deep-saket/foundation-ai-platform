@@ -49,9 +49,6 @@ native turn events, and generated PCM on both TTS profiles.
 
 ## Native Speech Rollout
 
-The following overlays describe an existing downstream DGX fleet. They are
-not required for the base clip and CPU stacks documented above.
-
 ### Acceptance Checks
 
 | Profile | Minimum pass condition |

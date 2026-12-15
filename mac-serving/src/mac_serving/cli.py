@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from pathlib import Path
 import statistics
 import sys
 import time
+from pathlib import Path
 
 from .config import default_config_path, load_config
 from .footprint import estimate_footprint, model_path_status

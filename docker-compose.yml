@@ -4,18 +4,18 @@ services:
       context: .
       dockerfile: deployment/Dockerfile.gateway
     environment:
-      LLM_PLATFORM_API_KEY: ${LLM_PLATFORM_API_KEY:?Set LLM_PLATFORM_API_KEY in .env}
-      LLM_PLATFORM__GATEWAY__HOST: 0.0.0.0
       LLM_PLATFORM__DATABASE__ENGINE: sqlite
       LLM_PLATFORM__DATABASE__PATH: /app/data/platform.db
       LLM_PLATFORM__SERVING__IMPLEMENTATION: vllm
       LLM_PLATFORM__SERVING__VLLM__BASE_URL: http://vllm:8000
-      LLM_PLATFORM__SERVING__VLLM__API_KEY: ${VLLM_API_KEY:?Set VLLM_API_KEY in .env}
+      LLM_PLATFORM__SERVING__VLLM__API_KEY: ${VLLM_API_KEY:-token-abc123}
     volumes:
       - ./configs:/app/configs
       - ./data:/app/data
     ports:
       - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      - vllm
     command:
       - /bin/sh
       - -lc
@@ -24,7 +24,7 @@ services:
         uvicorn llm_platform.gateway.app:create_default_app --factory --host 0.0.0.0 --port 8000
 
   vllm:
-    image: vllm/vllm-openai:v0.22.1
+    image: vllm/vllm-openai:latest
     profiles: ["cuda"]
     ipc: host
     environment:
@@ -40,7 +40,7 @@ services:
       --port 8000
       --dtype auto
       --enable-prefix-caching
-      --api-key ${VLLM_API_KEY:?Set VLLM_API_KEY in .env}
+      --api-key ${VLLM_API_KEY:-token-abc123}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s

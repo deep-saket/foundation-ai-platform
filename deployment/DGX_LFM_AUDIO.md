@@ -32,8 +32,6 @@ worker limits input to 30 seconds and bounds generation.
 Check available unified memory on the DGX first; allow at least 10 GiB of
 headroom and do not start alongside a memory-starved fleet. Append
 `deployment/compose.dgx-lfm-audio.yaml` last to the existing DGX Compose stack.
-For a base-only deployment, combine `deployment/compose.dgx-gemma.yaml` with
-the LFM overlay.
 The base image `foundation-gemma-e2b-vllm:multimodal` must already be available
 locally, as for the other CUDA speech workers. The overlay keeps the existing
 worker allowlist; use `DGX_LFM_AUDIO_WORKER_URLS` for a customized deployment.

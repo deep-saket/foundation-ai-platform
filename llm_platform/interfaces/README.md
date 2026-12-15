@@ -6,6 +6,13 @@ Defines the abstract base classes (ABCs) that every swappable platform component
 
 ## Files & Interfaces
 
+### `speech_server.py` — `ISpeechServer`
+
+Independent serving contract for clip inference. `deploy` validates a worker
+binding, `detect` returns speech intervals, and `transcribe` returns recognized
+text. The application service can use a fake implementation or a different
+worker transport without modifying the gateway or registry.
+
 ### `compatibility.py` — `ICompatibilityChecker`
 
 Abstract contract for model and deployment validation.

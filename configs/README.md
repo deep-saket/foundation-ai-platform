@@ -13,10 +13,10 @@ YAML configuration files governing all platform subsystems. The platform is conf
 | Section | Key Settings | Description |
 |---|---|---|
 | `platform` | `name`, `environment` | Global platform identity and environment label. |
-| `gateway` | `host`, `port`, `enable_metrics` | FastAPI gateway network binding. |
+| `gateway` | `host`, `port`, `enable_metrics`, `api_key_env`, `cors_allowed_origins` | FastAPI binding, authentication environment variable, and explicit browser origins. |
 | `database` | `engine`, `path` | Database backend (SQLite by default, supports PostgreSQL/MySQL). |
 | `plugins.enabled` | `[qwen, llama, mistral, deepseek]` | Model family plugins to load at startup. |
-| `serving` | `implementation`, `default_engine`, `supported_engines`, `default_placement`, `model_cache_dir` | Serving runtime selection and engine configuration. |
+| `serving` | `implementation`, `default_engine`, `supported_engines`, `default_placement`, `model_cache_dir`, `auto_register_cached_models`, `prewarm_capabilities` | Serving runtime selection, placement, and opt-in startup automation. |
 | `serving.vllm` | `base_url`, `api_key`, `default_remote_model` | vLLM remote backend connectivity. |
 | `serving.tgi` | `base_url`, `api_key`, `default_remote_model` | TGI remote backend connectivity. |
 | `serving.huggingface` | `trust_remote_code`, `default_dtype`, `generation.*` | Local HuggingFace Transformers runtime settings. |
@@ -24,11 +24,13 @@ YAML configuration files governing all platform subsystems. The platform is conf
 
 ### `vllm_config.yaml`
 
-Docker-specific vLLM serving configuration used by `DockerManager`.
+Legacy prototype configuration used only by the standalone `DockerManager`.
+The active gateway path uses `platform.yaml` and `docker-compose.yml`; do not
+treat this file as the source of truth for production deployment.
 
 | Key | Value | Description |
 |---|---|---|
-| `engine_image` | `vllm/vllm-openai:latest` | Docker image for the vLLM container. |
+| `engine_image` | `vllm/vllm-openai:v0.22.1` | Docker image for the legacy container helper. |
 | `model_name` | `Qwen/Qwen2.5-7B-Instruct` | Model to load into the vLLM server. |
 | `container_name` | `vllm-server-automated` | Docker container name. |
 | `port` | `8001` | Port the vLLM server listens on. |

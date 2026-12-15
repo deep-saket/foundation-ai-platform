@@ -1,11 +1,12 @@
 import asyncio
-from datetime import datetime, timezone
 import uuid
+from datetime import UTC, datetime
 
 from llm_platform.bootstrap import PlatformApplicationBuilder
 from llm_platform.schemas.enums import DeploymentStatus, ModelStatus
 from llm_platform.schemas.registry import DeploymentRecord, ModelRecord
 from llm_platform.schemas.routing import RouteRequest
+
 
 async def test_router():
     # Build platform in memory
@@ -27,14 +28,11 @@ async def test_router():
         memory_requirement_gb=1,
         ownership="system",
         status=ModelStatus.REGISTERED,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         metadata={}
     )
-    # Hack for in-memory testing without DB setup
-    try:
-        registry._model_repository.save(model)
-    except Exception:
-        pass
+    # This diagnostic script intentionally seeds its in-memory repository.
+    registry._model_repository.save(model)
     
     # 2. Create two READY deployments for load balancing
     dep1_id = str(uuid.uuid4())
@@ -44,7 +42,7 @@ async def test_router():
         endpoint="http://dep1",
         engine="fake",
         status=DeploymentStatus.READY,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         metadata={"container_name": "c1"}
     )
     registry.update_deployment(dep1)
@@ -56,7 +54,7 @@ async def test_router():
         endpoint="http://dep2",
         engine="fake",
         status=DeploymentStatus.READY,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         metadata={"container_name": "c2"}
     )
     registry.update_deployment(dep2)
@@ -76,8 +74,10 @@ async def test_router():
             deployments=deployments,
             lifecycle_records=[]
         )
-        if decision.deployment_id == dep1_id: counts["dep1"] += 1
-        if decision.deployment_id == dep2_id: counts["dep2"] += 1
+        if decision.deployment_id == dep1_id:
+            counts["dep1"] += 1
+        if decision.deployment_id == dep2_id:
+            counts["dep2"] += 1
     
     print(f"Routed 10 requests: {counts}")
     

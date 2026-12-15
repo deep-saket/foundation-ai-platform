@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from llm_platform.database.models import Base
 from llm_platform.database.repositories import (
@@ -65,7 +65,7 @@ def test_sqlalchemy_repositories_roundtrip(tmp_path):
             completion_tokens=5,
             cache_hit=False,
             error=None,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
     )
 
