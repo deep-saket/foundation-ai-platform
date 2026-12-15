@@ -591,6 +591,26 @@ function renderSpeechRoutes(deployment) {
   }));
 }
 
+let lfmPromptDiscovery = null;
+
+function lfmPromptSettings(deployment) {
+  if (!deployment) return null;
+  const id = deployment.deployment_id;
+  if (lfmPromptDiscovery?.id === id && lfmPromptDiscovery.key === state.key) return lfmPromptDiscovery;
+  const selected = { id, key: state.key, loading: true, operation: null };
+  lfmPromptDiscovery = selected;
+  $("lfm-user-message").value = "";
+  $("lfm-system-prompt").value = "";
+  void api(`/v1/deployments/${encodeURIComponent(id)}/runtime-metadata`).then((report) => {
+    const operation = report.deployment_id === id && report.operations?.spoken_reply;
+    if (operation?.status === "verified") selected.operation = operation;
+  }).catch(() => {}).finally(() => {
+    selected.loading = false;
+    if (lfmPromptDiscovery === selected && labDeployment()?.deployment_id === id) updateSpeechControls();
+  });
+  return selected;
+}
+
 function updateSpeechControls(preferredAction) {
   const operation = $("speech-operation");
   const locked = state.speaking || Boolean(realtime);
@@ -611,9 +631,23 @@ function updateSpeechControls(preferredAction) {
   $("speech-clip-input").hidden = !clip;
   $("speech-text-box").hidden = routes.input !== "text";
   $("speech-text").disabled = locked;
+  const nativePrompts = nativeVoiceView() && operation.value === "spoken_reply";
+  const settings = nativePrompts ? lfmPromptSettings(deployment) : null;
+  const prompt = settings?.operation;
+  $("lfm-prompt-controls").hidden = !nativePrompts;
+  $("lfm-user-message").disabled = locked || !prompt?.supports_text_input;
+  $("lfm-system-prompt").disabled = locked || !prompt?.supports_custom_system_prompt;
+  $("lfm-system-prompt").placeholder = prompt?.system_prompt || "Leave blank to use the worker default";
+  $("lfm-prompt-status").textContent = settings?.loading ? "Checking the selected worker…" :
+    prompt?.supports_text_input && prompt?.supports_custom_system_prompt
+      ? "Text, audio, or both. Leave the system field empty to use the worker default shown above. This route returns native audio, not a transcript."
+      : !prompt?.supports_text_input && !prompt?.supports_custom_system_prompt
+        ? "This deployment hasn’t advertised editable prompts. You can still record or upload audio."
+        : !prompt?.supports_text_input ? "Typed user messages are not supported. Record or upload audio."
+          : "System prompt overrides are unavailable; the worker default will be used.";
   $("speech-single-stop").hidden = !realtime?.single;
   configureAttachment("speech", clip ? [deployment] : [], locked);
-  $("run-speech").disabled = locked || Boolean(voice.speech) || !(clip ? attachments.speech : routes.input === "text" && $("speech-text").value.trim());
+  $("run-speech").disabled = locked || Boolean(voice.speech) || !(clip ? attachments.speech || (nativePrompts && prompt?.supports_text_input && $("lfm-user-message").value.trim()) : routes.input === "text" && $("speech-text").value.trim());
   const routeHint = routes.clip ? `POST ${routes.clip}` : "WebSocket /v1/audio/realtime";
   const operationHint = routes.clip ? operation.value : routes.capability;
   $("speech-hint").textContent = !routes.input ? "Select a Ready deployment and supported action." :
@@ -886,7 +920,12 @@ $("speech-form").addEventListener("submit", async (event) => {
   const routes = speechRoutes(deployment, capability);
   if (!ready().includes(deployment) || !routes.input) return;
   if (!routes.clip) {
-    const payload = routes.input === "audio" ? { audio: attachments.speech.part.audio_url.url } : { text: $("speech-text").value.trim() };
+    const prompt = nativeVoiceView() && capability === "spoken_reply" ? lfmPromptSettings(deployment)?.operation : null;
+    const payload = routes.input === "audio" ? {
+      audio: attachments.speech?.part.audio_url.url,
+      text: prompt?.supports_text_input ? $("lfm-user-message").value.trim() : "",
+      systemPrompt: prompt?.supports_custom_system_prompt ? $("lfm-system-prompt").value : "",
+    } : { text: $("speech-text").value.trim() };
     startRealtime(routes, deployment.deployment_id, payload);
     return;
   }
@@ -1088,7 +1127,7 @@ $("realtime-form").addEventListener("submit", (event) => {
 
 async function sendSingleInput(session, input) {
   if (input.text) sendRealtime({ type: "text", text: input.text });
-  else {
+  if (input.audio) {
     const context = new AudioContext({ sampleRate: 16000 });
     try {
       if (context.sampleRate !== 16000) throw new Error("Browser could not prepare 16 kHz audio.");
@@ -1119,7 +1158,8 @@ function renderSpeechTrace(session) {
 
 function startRealtime({ capability, profile }, deploymentId, single = null) {
   if (!profile || realtime) return;
-  const dispatch = { type: "start", capability, deployment_id: deploymentId, api_key: state.key };
+  const dispatch = { type: "start", capability, deployment_id: deploymentId, api_key: state.key,
+    ...(single?.systemPrompt?.trim() ? { system_prompt: single.systemPrompt } : {}) };
   let context;
   if (profile.output === "audio") {
     if (!window.AudioContext) { notice("This browser does not support audio playback."); return; }
@@ -1133,9 +1173,12 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
     input_preparation: profile.inputs.includes("audio") ?
       "Audio is captured or decoded at 16,000 Hz, converted to mono raw PCM16 little-endian, and sent as base64 JSON frames; no WAV header." :
       "Text is sent as a JSON text frame.",
-    event_format: profile.inputs.includes("audio") ?
-      [{type: "audio", data: "[PCM bytes omitted]"}, {type: "end_input"}] :
-      [{type: "text", text: single?.text ?? "[entered text]"}, {type: "end_input"}],
+    event_format: [
+      ...(single?.text ? [{type: "text", text: single.text}] :
+        !single && profile.inputs.includes("text") ? [{type: "text", text: "[entered text]"}] : []),
+      ...(single?.audio || !single && profile.inputs.includes("audio") ? [{type: "audio", data: "[PCM bytes omitted]"}] : []),
+      {type: "end_input"},
+    ],
     worker_runtime: runtimeUnknown,
     playback: profile.output === "audio" ? "Plays audio_output PCM from the selected worker, not browser TTS." : browserTts };
   const socket = new WebSocket(route, protocol);
@@ -1176,6 +1219,8 @@ function startRealtime({ capability, profile }, deploymentId, single = null) {
     } else if (event.type === "turn") {
       session.hasTurn = true;
       showSpeechSignal(session, `Turn: ${event.state}${event.confidence == null ? "" : ` (score ${event.confidence.toFixed(2)})`}`);
+    } else if (event.type === "assistant_text" && typeof event.text === "string") {
+      $("speech-result").append(node("p", `Model answer: ${event.text}`));
     } else if (event.type === "transcript") {
       showSpeechSignal(session, `${event.final ? "Final" : "Partial"}: ${event.text}`);
     } else if (event.type === "speech") {
@@ -1307,7 +1352,7 @@ for (const id of ["speech-model", "speech-operation"]) $(id).addEventListener("c
   updateSpeechControls();
   updateRealtimeControls();
 });
-$("speech-text").addEventListener("input", () => updateSpeechControls());
+for (const id of ["speech-text", "lfm-user-message", "lfm-system-prompt"]) $(id).addEventListener("input", () => updateSpeechControls());
 $("speech-single-stop").addEventListener("click", () => disconnectRealtime("Single-input run canceled."));
 for (const panel of ["speech", "realtime"]) {
   $(`${panel}-workspace-toggle`).addEventListener("click", () => selectSpeechPanel(panel));

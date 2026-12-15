@@ -136,6 +136,11 @@
               <div class="voice-controls"><button type="button" id="speech-record" disabled>Record voice</button><span id="speech-voice-status" role="status"></span></div>
               <div id="speech-preview" class="attachment-preview" aria-live="polite"></div>
             </div>
+            <div id="lfm-prompt-controls" hidden>
+              <label>User message<textarea id="lfm-user-message" rows="3" maxlength="2048" placeholder="Type a question, or attach or record audio"></textarea></label>
+              <label>System prompt (optional)<textarea id="lfm-system-prompt" rows="3" maxlength="2048" placeholder="Leave blank to use the worker default"></textarea></label>
+              <p id="lfm-prompt-status" role="status"></p>
+            </div>
             <label id="speech-text-box" hidden>Text input<textarea id="speech-text" rows="2" maxlength="2048"></textarea></label>
             <details id="speech-route-details" hidden><summary>API routes for this deployment</summary><ul id="speech-route-list"></ul></details>
             <div class="actions"><span id="speech-hint"></span><button id="run-speech" type="submit" class="primary" disabled>Run</button><button id="speech-single-stop" type="button" hidden>Cancel</button></div>
