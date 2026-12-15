@@ -1,0 +1,7 @@
+FROM foundation-gemma-e2b-vllm:multimodal
+ARG MOSS_SOURCE=6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0
+RUN python3 -m pip install --no-cache-dir 'transformers==5.0.0' 'librosa==0.11.0' 'soxr>=0.5,<2' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'soundfile>=0.12,<1'
+RUN mkdir /opt/moss && curl -fsSL "https://codeload.github.com/OpenMOSS/MOSS-TTS/tar.gz/${MOSS_SOURCE}" | tar -xz --strip-components=1 -C /opt/moss
+WORKDIR /opt/moss/moss_tts_realtime
+COPY deployment/start_moss_tts.py /opt/moss/moss_tts_realtime/start_platform.py
+ENTRYPOINT ["python3", "/opt/moss/moss_tts_realtime/start_platform.py"]

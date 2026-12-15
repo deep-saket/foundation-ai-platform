@@ -1,0 +1,35 @@
+# Optional after compose.dgx-qwen-tts.yaml. Load semantic VAD first.
+services:
+  gateway:
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000", "http://asr-bridge:8000", "http://unified-asr:8000", "http://vap:8000", "http://qwen-tts:8000", "http://mimi:8000", "http://moshi:8000"]'
+  mimi:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.speech-mimi
+    restart: unless-stopped
+    devices: ['nvidia.com/gpu=0']
+    cpus: 4
+    shm_size: 2gb
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+      FOUNDATION_MIMI__ENABLED: '["Kyutai semantic VAD"]'
+    volumes:
+      - speech-mimi-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python3, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 45m
+  moshi:
+    extends:
+      service: mimi
+    profiles: [duplex]
+    mem_limit: 24g
+    environment:
+      FOUNDATION_MIMI__ENABLED: '["Moshi"]'
+volumes:
+  speech-mimi-weights:

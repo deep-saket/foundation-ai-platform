@@ -13,14 +13,13 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
 
-from llm_platform.schemas.modalities import deployment_modalities
-
 from llm_platform.schemas.enums import (
     Capability,
     DeploymentStatus,
     LifecycleState,
     ModelStatus,
 )
+from llm_platform.schemas.modalities import deployment_modalities
 
 
 def utcnow() -> datetime:

@@ -1,0 +1,26 @@
+# Optional after compose.dgx-unified-asr.yaml.
+services:
+  gateway:
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000", "http://asr-bridge:8000", "http://unified-asr:8000", "http://vap:8000"]'
+  vap:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.speech-vap
+    restart: unless-stopped
+    cpus: 4
+    mem_limit: 6g
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '2'
+    volumes:
+      - speech-vap-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+volumes:
+  speech-vap-weights:

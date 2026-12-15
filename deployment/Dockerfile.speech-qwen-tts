@@ -1,0 +1,8 @@
+FROM foundation-gemma-e2b-vllm:multimodal
+WORKDIR /app
+# Use the image's existing CUDA Torch instead of resolving a new binary.
+RUN python3 -m pip install --no-cache-dir 'faster-qwen3-tts==0.5.4' 'transformers==5.15.1' 'av==16.1.0' 'fastapi>=0.115,<1' 'uvicorn>=0.30,<1' 'websockets>=15,<17'
+COPY llm_platform ./llm_platform
+COPY configs/deployments/speech-qwen-tts.yaml ./configs/deployments/speech-qwen-tts.yaml
+ENTRYPOINT ["python3", "-m", "uvicorn"]
+CMD ["llm_platform.serving.qwen_tts_worker:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "24000", "--ws-max-queue", "8", "--ws-per-message-deflate", "false"]

@@ -1,0 +1,29 @@
+# Optional after compose.dgx-asr.yaml. Clip support is independent of streaming ASR.
+services:
+  unified-asr:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.unified-asr
+    restart: unless-stopped
+    cpus: 6
+    mem_limit: 14g
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '90'
+      OMP_NUM_THREADS: '6'
+    volumes:
+      - speech-unified-weights:/cache/huggingface
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=3).close()']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20m
+  gateway:
+    volumes:
+      - ./register_dgx_additional_speech.py:/app/register_dgx_additional_speech.py:ro
+    environment:
+      LLM_PLATFORM__SERVING__SPEECH__WORKER_URLS: '["http://speech-cpu:8000", "http://asr-bridge:8000", "http://unified-asr:8000"]'
+volumes:
+  speech-unified-weights:

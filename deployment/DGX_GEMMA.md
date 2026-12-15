@@ -65,6 +65,9 @@ Select **Read aloud** on a reply to hear it through a local system voice if the
 browser exposes one. Gemma returns text. Read-aloud does not request audio from
 Gemma or use cloud speech synthesis. This is turn-based voice, not a live call.
 
+For independent speech detection and speech-to-text models alongside Gemma,
+see [DGX Speech Serving](DGX_SPEECH.md).
+
 Existing text requests still use a string for `messages[].content`. For
 multimodal calls to `/v1/chat/completions`, use content parts:
 

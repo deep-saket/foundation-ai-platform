@@ -1,0 +1,7 @@
+name: Voice Activity Projection (VAP)
+source: maai-kyoto/vap_en
+revision: 7135e1b30e2e660e8f40076df1872e055eaf8ddc
+file: vap_mono_mc_mimi_state_dict_en_12.5hz_20000msec.pt
+codec_source: maai-kyoto/continuous-mimi-onnx
+codec_revision: 303ef4ec0c70e4c71b67ea166acd26dd0d96655c
+hold_threshold: 0.55

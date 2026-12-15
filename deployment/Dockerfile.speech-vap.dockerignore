@@ -1,0 +1,7 @@
+**
+!llm_platform/
+!llm_platform/**
+!configs/
+!configs/deployments/
+!configs/deployments/speech-vap.yaml
+**/__pycache__/

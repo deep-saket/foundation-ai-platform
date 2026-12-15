@@ -1,0 +1,6 @@
+name: Easy Turn
+source: ASLP-lab/Easy-Turn
+revision: 7d1f8b06776b575ac22e2fd4aa7913da2f4b8b98
+tokenizer_source: Qwen/Qwen2.5-0.5B-Instruct
+tokenizer_revision: 7ae557604adf67be50417f59c2c2f167def9a775
+recipe: /opt/easy/Easy_Turn/examples/wenetspeech/whisper/conf
