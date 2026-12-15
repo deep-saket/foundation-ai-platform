@@ -233,3 +233,44 @@ def test_worker_adapter_negotiates_protocol_on_real_transport():
         asyncio.run(asyncio.wait_for(exercise(), 3))
     except PermissionError:
         pytest.skip("Local socket binding is restricted in this environment.")
+
+
+def test_spoken_reply_controls_require_worker_attestation(platform):
+    from llm_platform.schemas.enums import Capability
+    from llm_platform.schemas.runtime_metadata import LFMDeclaration, LFMDefaults
+
+    _, client, adapter, _ = platform
+    deployment = deploy(client, register(client, list(REALTIME_PROFILES))).json()["deployment"]
+    identifier = deployment["deployment_id"]
+    path = f"/v1/deployments/{identifier}/runtime-metadata"
+    payload = {"type": "start", "capability": "spoken_reply", "deployment_id": identifier,
+               "api_key": KEY, "system_prompt": "Use this exact public test prompt."}
+    with client.websocket_connect(PATH, [SPEECH_PROTOCOL]) as socket:
+        socket.send_json(payload)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 1008
+    declaration = LFMDeclaration(model="test-model", operations={
+        Capability.SPOKEN_REPLY: LFMDefaults(max_new_tokens=240),
+    }, public_presets=[], spoken_reply_controls=True)
+    worker_session = FakeSession({"type": "audio_output", "data": "AAA="})
+
+    @asynccontextmanager
+    async def worker(selected, capability, *, system_prompt):
+        assert selected.deployment_id == identifier and capability == Capability.SPOKEN_REPLY
+        assert system_prompt == payload["system_prompt"]
+        yield worker_session
+
+    with patch.object(adapter, "session", worker), patch.object(adapter, "runtime_metadata", return_value=declaration):
+        assert client.get(path, headers=HEADERS).json()["operations"]["spoken_reply"]["supports_text_input"] is True
+        with client.websocket_connect(PATH, [SPEECH_PROTOCOL]) as socket:
+            socket.send_json(payload)
+            ready = socket.receive_json()
+            assert ready["system_prompt_source"] == "session"
+            assert ready["supports_custom_system_prompt"] is True
+            socket.send_json({"type": "text", "text": "Only the model sees this user text."})
+            socket.send_json({"type": "end_input"})
+            assert socket.receive_json()["type"] == "audio_output"
+            assert socket.receive_json()["type"] == "done"
+    overview = client.get("/v1/console/overview", headers=HEADERS)
+    assert payload["system_prompt"] not in overview.text and "Only the model sees" not in overview.text

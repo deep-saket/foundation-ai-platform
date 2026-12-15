@@ -114,3 +114,17 @@ def test_worker_only_declares_exact_public_presets():
         assert data["operations"]["transcription"]["max_new_tokens"] == 164
         assert "operator-configured" not in result.text
         assert client.get(path, params={"model": "other"}).status_code == 404
+
+
+def test_spoken_reply_input_supports_audio_text_and_exact_session_prompt():
+    from llm_platform.serving.liquid_audio_worker import SpokenReplyInput
+
+    pcm = bytes(8000)
+    chunk = base64.b64encode(pcm).decode()
+    turn = TurnInput(Capability.SPOKEN_REPLY, len(pcm), " My prompt. ")
+    assert turn.push(f'{{"type":"audio","data":"{chunk}"}}') is None
+    assert turn.push('{"type":"text","text":"Typed question"}') is None
+    assert turn.push('{"type":"end_input"}') == SpokenReplyInput(pcm, "Typed question", " My prompt. ")
+    text_only = TurnInput(Capability.SPOKEN_REPLY, len(pcm))
+    text_only.push('{"type":"text","text":"Typed question"}')
+    assert text_only.push('{"type":"end_input"}') == SpokenReplyInput(b"", "Typed question", None)

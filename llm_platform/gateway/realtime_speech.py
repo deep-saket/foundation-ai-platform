@@ -134,15 +134,27 @@ async def realtime(socket: WebSocket) -> None:
         ticket = True
         selected = await run_in_threadpool(service.realtime_target, start.capability, start.deployment_id)
         target = selected
+        controls = False
+        if expected and start.capability == Capability.SPOKEN_REPLY:
+            declaration = await run_in_threadpool(service.runtime_metadata, selected.deployment)
+            controls = bool(declaration and declaration.spoken_reply_controls
+                            and start.capability in declaration.operations)
+        if start.system_prompt is not None and not controls:
+            raise ProtocolError
         await run_in_threadpool(service.begin, selected)
         attended = True
         async with asyncio.timeout(config.session_timeout_seconds):
-            async with service.session(selected, start.capability) as worker:
+            options = {"system_prompt": start.system_prompt} if start.system_prompt is not None else {}
+            async with service.session(selected, start.capability, **options) as worker:
                 await socket.send_json({
                     "type": "ready", "request_id": request_id, "deployment_id": selected.deployment.deployment_id,
                     "sample_rate": PCM_RATE,
+                    **({"supports_custom_system_prompt": controls, "supports_text_input": controls,
+                        "system_prompt_source": "session" if start.system_prompt is not None else "worker_default"}
+                       if start.capability == Capability.SPOKEN_REPLY else {}),
                 })
-                await _bridge(socket, worker, start.capability, *profile)
+                inputs, output = profile
+                await _bridge(socket, worker, start.capability, inputs | {"text"} if controls else inputs, output)
         await socket.close(code=1000)
     except WebSocketDisconnect:
         return

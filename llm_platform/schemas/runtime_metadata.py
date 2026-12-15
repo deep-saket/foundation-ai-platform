@@ -31,6 +31,7 @@ class LFMDeclaration(BaseModel):
     operations: dict[Capability, LFMDefaults]
     # Identifiers only: the worker never sends arbitrary configured instructions.
     public_presets: list[Capability]
+    spoken_reply_controls: bool = False
 
 
 def describe_operations(capabilities: list[Capability], declaration: LFMDeclaration | None) -> dict:
@@ -43,5 +44,9 @@ def describe_operations(capabilities: list[Capability], declaration: LFMDeclarat
             "status": "verified" if prompt is not None else "unverified",
             "system_prompt": prompt,
             "defaults": defaults.model_dump(exclude_none=True) if defaults else {},
+            **({
+                "supports_custom_system_prompt": bool(declaration and declaration.spoken_reply_controls and defaults),
+                "supports_text_input": bool(declaration and declaration.spoken_reply_controls and defaults),
+            } if capability == Capability.SPOKEN_REPLY else {}),
         }
     return result

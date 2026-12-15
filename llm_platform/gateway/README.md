@@ -87,3 +87,23 @@ and unsupported backend operations report unverified rather than guessing.
 No model request is sent. Additional workers should define a narrow typed
 protocol for their own public presets and safe settings instead of returning
 raw configuration.
+
+#### LFM spoken replies: session prompt and user text
+
+In runtime metadata, the selected deployment must advertise
+`operations.spoken_reply.supports_custom_system_prompt` and `supports_text_input`.
+Both are false for older or unsupported workers. An authenticated realtime
+session on a worker advertising the controls takes optional `system_prompt`
+on `start` (nonblank text up to 2,048 characters). The worker uses that exact
+system message in place of its loaded default. Omit the entire field for the
+default; `ready.system_prompt_source` distinguishes `session` from
+`worker_default` without echoing user content. A custom prompt can steer the
+model away from audio; the gateway does not rewrite it to repair modality.
+
+Send zero or more PCM16LE audio frames and at most one `{"type":"text","text":"…"}`
+event (nonblank, up to 2,048 characters), then `end_input`. At least one of
+audio (minimum 250 ms) and text is required. If both are present the model
+receives audio then typed text in the same user message. Output is native
+model audio; there is no browser transcript or generated text event. The
+pinned interleaved generation API does not provide verified role-aligned
+answer text separately from other tokens.

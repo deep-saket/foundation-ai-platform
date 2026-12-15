@@ -144,7 +144,7 @@ class SpeechHTTPModelServer(ISpeechServer):
 
     @asynccontextmanager
     async def session(
-        self, deployment: DeploymentRecord, capability: Capability
+        self, deployment: DeploymentRecord, capability: Capability, *, system_prompt: str | None = None
     ) -> AsyncIterator[ISpeechSession]:
         """Open a bounded, direct connection to the configured worker."""
         origin, model = self._binding(deployment)
@@ -160,6 +160,7 @@ class SpeechHTTPModelServer(ISpeechServer):
                     raise BackendError("The worker did not negotiate the realtime protocol.")
                 await connection.send(json.dumps({
                     "type": "start", "model": model, "capability": capability,
+                    **({"system_prompt": system_prompt} if system_prompt is not None else {}),
                 }))
                 async with asyncio.timeout(min(self._timeout, 10)):
                     WorkerReady.model_validate_json(await connection.recv())

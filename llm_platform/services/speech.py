@@ -124,8 +124,10 @@ class SpeechService:
         """Resolve an exact or automatic session target before streaming starts."""
         return self._choose(capability, self._targets(capability, deployment_id))
 
-    def session(self, target: SpeechTarget, capability: Capability) -> AbstractAsyncContextManager[ISpeechSession]:
+    def session(self, target: SpeechTarget, capability: Capability, *, system_prompt: str | None = None) -> AbstractAsyncContextManager[ISpeechSession]:
         """Return a connection context for the selected speech worker."""
+        if system_prompt is not None:
+            return self._server.session(target.deployment, capability, system_prompt=system_prompt)
         return self._server.session(target.deployment, capability)
 
     def _targets(self, capability: Capability, deployment_id: str | None) -> dict[str, SpeechTarget]:

@@ -58,6 +58,7 @@ class SessionStart(Event):
     type: Literal["start"]
     api_key: str = Field(default="", max_length=1024)
     capability: Capability
+    system_prompt: str | None = Field(default=None, min_length=1, max_length=2048, pattern=r"\S")
     deployment_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -67,6 +68,7 @@ class WorkerStart(Event):
     type: Literal["start"]
     model: str = Field(min_length=1, max_length=256)
     capability: Capability
+    system_prompt: str | None = Field(default=None, min_length=1, max_length=2048, pattern=r"\S")
 
 
 class AudioChunk(Event):

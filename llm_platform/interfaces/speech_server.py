@@ -48,6 +48,6 @@ class ISpeechServer(ABC):
 
     @abstractmethod
     def session(
-        self, deployment: DeploymentRecord, capability: Capability
+        self, deployment: DeploymentRecord, capability: Capability, *, system_prompt: str | None = None
     ) -> AbstractAsyncContextManager[ISpeechSession]:
         """Connect a new realtime session to a validated worker binding."""

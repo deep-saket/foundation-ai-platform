@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import asynccontextmanager
 from pathlib import Path
+from dataclasses import dataclass
 from threading import Event, Lock
 from typing import Any
 
@@ -100,6 +101,13 @@ class LiquidAudioConfig(BaseModel):
         return ConfigLoader("FOUNDATION_LIQUID_AUDIO").load("configs/deployments/speech-liquid-audio.yaml", cls)
 
 
+@dataclass(frozen=True)
+class SpokenReplyInput:
+    pcm: bytes
+    text: str
+    system_prompt: str | None
+
+
 class LiquidAudioRuntime:
     """Translate platform inputs to model turns; retain no user session history."""
 
@@ -127,7 +135,7 @@ class LiquidAudioRuntime:
         if pcm:
             audio = torch.from_numpy(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768)
             chat.add_audio(audio.unsqueeze(0), PCM_RATE)
-        else:
+        if text:
             chat.add_text(text)
         chat.end_turn()
         chat.new_turn("assistant")
@@ -150,14 +158,18 @@ class LiquidAudioRuntime:
                       if token.numel() == 1]
             return Transcription(text=self.processor.text.decode(tokens, skip_special_tokens=True).strip())
 
-    def generate(self, capability: Capability, data: bytes | str, cancelled: Event) -> Iterator[bytes]:
+    def generate(self, capability: Capability, data: bytes | str | SpokenReplyInput, cancelled: Event) -> Iterator[bytes]:
         """Decode one bounded native audio response to the gateway's PCM clock."""
         import torch
         from torchaudio.functional import resample
 
         with torch.inference_mode():
-            if capability == Capability.SPOKEN_REPLY and isinstance(data, bytes):
-                chat = self._turn(self.config.reply_prompt, pcm=data)
+            if capability == Capability.SPOKEN_REPLY and isinstance(data, (bytes, SpokenReplyInput)):
+                if isinstance(data, SpokenReplyInput):
+                    prompt = self.config.reply_prompt if data.system_prompt is None else data.system_prompt
+                    chat = self._turn(prompt, pcm=data.pcm, text=data.text)
+                else:
+                    chat = self._turn(self.config.reply_prompt, pcm=data)
                 tokens = self.model.generate_interleaved(**chat, max_new_tokens=self.config.max_tokens,
                                                           audio_temperature=LFM_AUDIO_TEMPERATURE,
                                                           audio_top_k=LFM_AUDIO_TOP_K[capability])
@@ -187,18 +199,24 @@ class LiquidAudioRuntime:
 class TurnInput:
     """Bound the audio or text accepted before an explicit end-of-input event."""
 
-    def __init__(self, capability: Capability, max_audio_bytes: int) -> None:
+    def __init__(self, capability: Capability, max_audio_bytes: int, system_prompt: str | None = None) -> None:
         self.capability = capability
+        self.system_prompt = system_prompt
         self.max_audio_bytes = max_audio_bytes
         self.audio = bytearray()
         self.text = ""
 
-    def push(self, raw: str) -> bytes | str | None:
+    def push(self, raw: str) -> bytes | str | SpokenReplyInput | None:
         """Return the completed input or reject unsupported/oversized frames."""
         event = INPUT_EVENTS.validate_json(raw)
         if event.type == "end_input":
-            if self.capability == Capability.SPOKEN_REPLY and len(self.audio) >= PCM_RATE // 2:
-                return bytes(self.audio)
+            if self.capability == Capability.SPOKEN_REPLY:
+                if self.audio and len(self.audio) < PCM_RATE // 2:
+                    raise ValueError("Provide at least a quarter second of audio or omit audio.")
+                if self.text.strip() or (self.audio and self.system_prompt is not None):
+                    return SpokenReplyInput(bytes(self.audio), self.text, self.system_prompt)
+                if self.audio:
+                    return bytes(self.audio)
             if self.capability == Capability.SPEECH_SYNTHESIS and self.text.strip():
                 return self.text.strip()
             raise ValueError("Provide a text prompt or at least a quarter second of audio.")
@@ -210,14 +228,15 @@ class TurnInput:
             if len(self.audio) + len(chunk) > self.max_audio_bytes:
                 raise ValueError("Audio exceeds the configured duration limit.")
             self.audio.extend(chunk)
-        elif event.type == "text" and self.capability == Capability.SPEECH_SYNTHESIS and not self.text:
+        elif (event.type == "text" and self.capability in SESSION_CAPABILITIES
+              and not self.text and event.text.strip()):
             self.text = event.text
         else:
             raise ValueError("Invalid input for the selected audio capability.")
         return None
 
 
-async def _generate(socket: WebSocket, runtime: LiquidAudioRuntime, capability: Capability, data: bytes | str) -> None:
+async def _generate(socket: WebSocket, runtime: LiquidAudioRuntime, capability: Capability, data: bytes | str | SpokenReplyInput) -> None:
     cancelled = Event()
     loop = asyncio.get_running_loop()
     output: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=2)
@@ -313,6 +332,7 @@ def create_app(load: Callable[[], LiquidAudioRuntime] | None = None) -> FastAPI:
         }
         return LFMDeclaration(
             model=config.name,
+            spoken_reply_controls=True,
             public_presets=[cap for cap, prompt in prompts.items() if prompt == LFM_PUBLIC_PROMPTS[cap]],
             operations={
                 cap: LFMDefaults(
@@ -350,14 +370,15 @@ def create_app(load: Callable[[], LiquidAudioRuntime] | None = None) -> FastAPI:
         held = False
         try:
             start = WorkerStart.model_validate_json(await asyncio.wait_for(socket.receive_text(), 5))
-            if start.model != runtime.config.name or start.capability not in SESSION_CAPABILITIES:
+            if (start.model != runtime.config.name or start.capability not in SESSION_CAPABILITIES
+                or (start.system_prompt is not None and start.capability != Capability.SPOKEN_REPLY)):
                 await socket.close(code=1008)
                 return
             held = lock.acquire(blocking=False)
             if not held:
                 await socket.close(code=1013)
                 return
-            turn = TurnInput(start.capability, runtime.config.audio_seconds * PCM_RATE * 2)
+            turn = TurnInput(start.capability, runtime.config.audio_seconds * PCM_RATE * 2, start.system_prompt)
             await socket.send_json({"type": "ready"})
             while (data := turn.push(await socket.receive_text())) is None:
                 pass
