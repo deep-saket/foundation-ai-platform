@@ -49,6 +49,13 @@ def speech():
             return httpx.Response(200, json={"status": "ready", "models": {
                 "detector": VAD, "recognizer": ASR, "backup": ASR,
             }})
+        if request.url.path == "/internal/speech/runtime-metadata":
+            if request.url.params["model"] != "recognizer":
+                return httpx.Response(404, json={"detail": "private worker error"})
+            return httpx.Response(200, json={
+                "protocol": "lfm-runtime-metadata-v1", "model": "recognizer",
+                "public_presets": [ASR], "operations": {ASR: {"max_new_tokens": 161}},
+            })
         body = json.loads(request.content)
         calls.append(body)
         if statuses:
@@ -150,3 +157,29 @@ def test_speech_fallback_respects_capability_and_exact_selection(speech):
     assert response.status_code == 400
     assert "private data" not in response.text
     assert len(calls) == 4
+
+
+def test_runtime_metadata_requires_auth_and_attestation(speech, monkeypatch):
+    client, _, _ = speech
+    target = deploy(client, "recognizer", ASR)
+    unsupported = deploy(client, "backup", ASR)
+    def path(deployment):
+        return f"/v1/deployments/{deployment['deployment_id']}/runtime-metadata"
+
+    monkeypatch.delenv("LLM_PLATFORM_API_KEY", raising=False)
+    assert client.get(path(target)).status_code == 503
+    monkeypatch.setenv("LLM_PLATFORM_API_KEY", "test-secret")
+    assert client.get(path(target)).status_code == 401
+    headers = {"Authorization": "Bearer test-secret"}
+    response = client.get(path(target), headers=headers)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["operations"][ASR] == {
+        "status": "verified", "system_prompt": "Perform ASR.",
+        "defaults": {"max_new_tokens": 161},
+    }
+    response = client.get(path(unsupported), headers=headers)
+    assert response.json()["operations"][ASR] == {
+        "status": "unverified", "system_prompt": None, "defaults": {},
+    }
+    assert "private worker error" not in response.text

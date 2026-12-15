@@ -26,6 +26,7 @@ from llm_platform.schemas.enums import (
 from llm_platform.schemas.modalities import deployment_modalities
 from llm_platform.schemas.realtime_speech import REALTIME_PROFILES
 from llm_platform.schemas.registry import DeploymentRecord, LifecycleRecord, ModelRecord
+from llm_platform.schemas.runtime_metadata import LFMDeclaration
 from llm_platform.schemas.routing import RouteDecision, RouteRequest
 from llm_platform.schemas.speech import (
     SPEECH_OUTPUTS,
@@ -68,6 +69,11 @@ class SpeechService:
         self._telemetry = telemetry_provider
         self._concurrency = concurrency_tracker
         self._server = server
+
+    def runtime_metadata(self, deployment: DeploymentRecord) -> LFMDeclaration | None:
+        """Optional worker protocol; older adapters remain compatible."""
+        probe = getattr(self._server, "runtime_metadata", None)
+        return probe(deployment) if callable(probe) else None
 
     async def detect(self, request: SpeechRequest) -> SpeechResponse[VoiceActivity]:
         """Route a clip to a voice activity detection deployment."""

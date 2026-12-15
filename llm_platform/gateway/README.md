@@ -69,3 +69,21 @@ Defines two routers: `router` (root prefix) and `v1_router` (`/v1` prefix for Op
 | `get_metrics` | GET | `/metrics` | Returns telemetry snapshot (total requests, errors, average latency). |
 
 > **Note:** All model management and chat endpoints are also mirrored under the `/v1/` prefix for OpenAI-compatible tooling.
+
+### Runtime metadata
+
+`GET /v1/deployments/{deployment_id}/runtime-metadata` requires the configured
+gateway bearer credential and returns `503` if gateway authentication is not
+configured. It is deliberately separate from registry capabilities. Results
+are not cacheable and must not be substituted with repo or UI defaults.
+
+The current LFM worker attests to the public system preset only when the
+exact loaded string matches an allowlisted preset for that operation. Custom
+prompts are never transported, even to authenticated callers. Safe numeric
+settings are taken from the same generation constants or loaded config used
+by inference. `unverified` means no public preset was attested; safe defaults
+may still be available independently. Missing, old, or unreachable workers
+and unsupported backend operations report unverified rather than guessing.
+No model request is sent. Additional workers should define a narrow typed
+protocol for their own public presets and safe settings instead of returning
+raw configuration.

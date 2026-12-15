@@ -97,3 +97,20 @@ def test_reply_outputs_audio_before_generation_finishes_and_cancels_stale_audio(
             socket.send_json({"type": "interrupt"})
             assert socket.receive()["type"] == "websocket.close"
             assert cancelled_generation.wait(timeout=1)
+
+
+def test_worker_only_declares_exact_public_presets():
+    config = LiquidAudioConfig.load().model_copy(update={
+        "reply_prompt": "operator-configured secret text", "max_tokens": 164,
+    })
+    with TestClient(create_app(lambda: SimpleNamespace(config=config))) as client:
+        path = "/internal/speech/runtime-metadata"
+        result = client.get(path, params={"model": config.name})
+        assert result.status_code == 200
+        data = result.json()
+        assert set(data["public_presets"]) == {"transcription", "speech_synthesis"}
+        assert data["operations"]["spoken_reply"]["audio_top_k"] == 4
+        assert data["operations"]["speech_synthesis"]["audio_top_k"] == 64
+        assert data["operations"]["transcription"]["max_new_tokens"] == 164
+        assert "operator-configured" not in result.text
+        assert client.get(path, params={"model": "other"}).status_code == 404

@@ -26,6 +26,9 @@ from llm_platform.schemas.realtime_speech import (
     AudioChunk,
     WorkerStart,
 )
+from llm_platform.schemas.runtime_metadata import (
+    LFM_AUDIO_TEMPERATURE, LFM_AUDIO_TOP_K, LFM_PUBLIC_PROMPTS, LFMDeclaration, LFMDefaults,
+)
 from llm_platform.schemas.speech import (
     SpeechWorkerHealth,
     SpeechWorkerRequest,
@@ -156,11 +159,13 @@ class LiquidAudioRuntime:
             if capability == Capability.SPOKEN_REPLY and isinstance(data, bytes):
                 chat = self._turn(self.config.reply_prompt, pcm=data)
                 tokens = self.model.generate_interleaved(**chat, max_new_tokens=self.config.max_tokens,
-                                                          audio_temperature=0.8, audio_top_k=4)
+                                                          audio_temperature=LFM_AUDIO_TEMPERATURE,
+                                                          audio_top_k=LFM_AUDIO_TOP_K[capability])
             elif capability == Capability.SPEECH_SYNTHESIS and isinstance(data, str):
                 chat = self._turn(self.config.synthesis_prompt, text=data)
                 tokens = self.model.generate_sequential(**chat, max_new_tokens=self.config.max_tokens,
-                                                        audio_temperature=0.8, audio_top_k=64)
+                                                        audio_temperature=LFM_AUDIO_TEMPERATURE,
+                                                        audio_top_k=LFM_AUDIO_TOP_K[capability])
             else:
                 raise ValueError("Invalid input for the selected audio capability.")
             def codec_frames() -> Iterator[Any]:
@@ -295,6 +300,29 @@ def create_app(load: Callable[[], LiquidAudioRuntime] | None = None) -> FastAPI:
     def health() -> SpeechWorkerHealth:
         return SpeechWorkerHealth(status="ready", realtime_protocol=SPEECH_PROTOCOL,
                                   models={runtime.config.name: [str(cap) for cap in CAPABILITIES]})
+
+    @app.get("/internal/speech/runtime-metadata")
+    def runtime_metadata(model: str) -> LFMDeclaration:
+        config = runtime.config
+        if model != config.name:
+            raise HTTPException(404, "Model is not loaded.")
+        prompts = {
+            Capability.TRANSCRIPTION: config.transcription_prompt,
+            Capability.SPEECH_SYNTHESIS: config.synthesis_prompt,
+            Capability.SPOKEN_REPLY: config.reply_prompt,
+        }
+        return LFMDeclaration(
+            model=config.name,
+            public_presets=[cap for cap, prompt in prompts.items() if prompt == LFM_PUBLIC_PROMPTS[cap]],
+            operations={
+                cap: LFMDefaults(
+                    max_new_tokens=config.max_tokens,
+                    max_audio_seconds=config.audio_seconds if cap != Capability.SPEECH_SYNTHESIS else None,
+                    audio_temperature=LFM_AUDIO_TEMPERATURE if cap in LFM_AUDIO_TOP_K else None,
+                    audio_top_k=LFM_AUDIO_TOP_K.get(cap),
+                ) for cap in CAPABILITIES
+            },
+        )
 
     @app.post("/internal/speech/transcription")
     def transcribe(request: SpeechWorkerRequest) -> Transcription:

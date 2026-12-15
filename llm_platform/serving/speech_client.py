@@ -30,6 +30,7 @@ from llm_platform.schemas.registry import (
     DeploymentRecord,
     ModelRecord,
 )
+from llm_platform.schemas.runtime_metadata import LFMDeclaration
 from llm_platform.schemas.speech import (
     SPEECH_OUTPUTS,
     SpeechRequest,
@@ -95,6 +96,21 @@ class SpeechHTTPModelServer(ISpeechServer):
                 },
             },
         )
+
+    def runtime_metadata(self, deployment: DeploymentRecord) -> LFMDeclaration | None:
+        """Probe only the configured worker; missing support never implies defaults."""
+        try:
+            origin, model = self._binding(deployment)
+            with httpx.Client(base_url=origin, timeout=min(self._timeout, 3), trust_env=False,
+                              transport=self._transport) as client:
+                response = client.get("/internal/speech/runtime-metadata", params={"model": model})
+                response.raise_for_status()
+                declaration = LFMDeclaration.model_validate(response.json())
+                if "protocol" not in declaration.model_fields_set or declaration.model != model:
+                    return None
+                return declaration
+        except (BackendError, httpx.HTTPError, ValueError):
+            return None
 
     def detect(self, deployment: DeploymentRecord, request: SpeechRequest) -> VoiceActivity:
         return self._infer(deployment, request, Capability.VOICE_ACTIVITY_DETECTION, VoiceActivity)

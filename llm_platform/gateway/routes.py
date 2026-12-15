@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from llm_platform.bootstrap import PlatformApplication
 from llm_platform.gateway.dependencies import get_application, get_chat_service
+from llm_platform.schemas.enums import DeploymentStatus, EngineType
+from llm_platform.schemas.runtime_metadata import describe_operations
 from llm_platform.schemas.gateway import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -44,6 +47,27 @@ def _translate_error(error: PlatformError) -> HTTPException:
     if isinstance(error, BackendError):
         return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error))
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(error))
+
+
+@v1_router.get("/deployments/{deployment_id}/runtime-metadata")
+def deployment_runtime_metadata(
+    deployment_id: str,
+    response: Response,
+    application: PlatformApplication = Depends(get_application),
+) -> dict:
+    """Return allowlisted settings only if the running backend attests to them."""
+    if not os.getenv(application.config.gateway.api_key_env):
+        raise HTTPException(503, "Runtime metadata requires configured gateway authentication.")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        deployment = application.registry.get_deployment(deployment_id)
+        model = application.registry.get_model(deployment.model_id)
+    except PlatformError as error:
+        raise _translate_error(error) from error
+    declaration = None
+    if deployment.engine == EngineType.SPEECH_HTTP and deployment.status == DeploymentStatus.READY:
+        declaration = application.speech_service.runtime_metadata(deployment)
+    return {"deployment_id": deployment_id, "operations": describe_operations(model.capabilities, declaration)}
 
 
 @router.post("/chat/completions", response_model=ChatCompletionResponse)
