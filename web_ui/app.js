@@ -5,7 +5,8 @@ const state = { key: "", models: [], deployments: [], events: [], messages: [], 
 const views = ["fleet", "playground", "escalation", "speech"];
 const mediaViews = { chat: "playground", lab: "escalation", speech: "speech" };
 const submitButtons = { chat: "send", lab: "run-lab", speech: "run-speech" };
-const view = () => views.includes(location.hash.slice(1)) ? location.hash.slice(1) : "fleet";
+const nativeVoiceView = () => location.hash === "#playground-voice";
+const view = () => nativeVoiceView() ? "playground" : views.includes(location.hash.slice(1)) ? location.hash.slice(1) : "fleet";
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -32,19 +33,35 @@ async function api(path, body) {
 }
 
 function showView() {
+  const native = nativeVoiceView();
   for (const name of views) $(name).hidden = name !== view();
+  $("playground-chat").hidden = native;
+  $("playground-native-voice").hidden = !native;
+  for (const [id, active] of [["playground-chat-mode", !native], ["playground-lfm-mode", native]]) {
+    if (active) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  const destination = $("playground-voice-workspace");
+  const moved = $("speech-workspace").parentElement === destination;
+  if (moved !== native) {
+    if (realtime) disconnectRealtime();
+    if (voice.speech) cancelVoice("speech");
+    (native ? destination : $("speech-single-home")).append($("speech-workspace"));
+    (native ? destination : $("speech-output-home")).append($("speech-output-panel"));
+  }
+  if (native) updatePlaygroundVoice();
   for (const item of document.querySelectorAll("[data-view]")) {
     if (item.dataset.view === view()) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   }
   for (const [scope, name] of Object.entries(mediaViews)) {
-    if (view() !== name && voice[scope]) {
+    if ((view() !== name || (scope === "chat" && native)) && !(scope === "speech" && native) && voice[scope]) {
       cancelVoice(scope);
       refreshVoiceControls(scope);
     }
   }
   stopReading();
-  if (view() !== "speech" && realtime) disconnectRealtime();
+  if (view() !== "speech" && !native && realtime) disconnectRealtime();
 }
 
 const modelOf = (deployment) => state.models.find((model) => model.id === deployment?.model_id);
@@ -101,8 +118,34 @@ function showSpeechPanel(panel) {
   }
 }
 
+function playgroundVoiceDeployments() {
+  return ready().filter((deployment) => deployment.engine === speechEngine &&
+    modelOf(deployment)?.family === "liquid-audio" && speechRoutes(deployment, "spoken_reply").input === "audio");
+}
+
+function updatePlaygroundVoice() {
+  const selector = $("playground-lfm-model");
+  const available = playgroundVoiceDeployments();
+  const locked = Boolean(realtime) || state.speaking;
+  if (!locked) options(selector, available.map((item) => [item.deployment_id, labelOf(item)]), "No Ready LFM voice deployment");
+  selector.disabled = locked || !available.length;
+  $("playground-voice-workspace").hidden = !available.length;
+  $("playground-lfm-notice").textContent = available.length ? "" :
+    "No Ready LFM deployment advertises spoken replies on this gateway.";
+  if (locked || !available.length) return;
+  $("speech-model").value = selector.value;
+  showSpeechPanel("speech");
+  updateSpeechControls("spoken_reply");
+}
+
 function openSpeech(action, deploymentId) {
   if (!action || state.speaking || realtime || !ready().includes(find(deploymentId))) return;
+  if (action === "spoken_reply" && playgroundVoiceDeployments().some((item) => item.deployment_id === deploymentId)) {
+    options($("playground-lfm-model"), playgroundVoiceDeployments().map((item) => [item.deployment_id, labelOf(item)]));
+    $("playground-lfm-model").value = deploymentId;
+    location.hash = "playground-voice";
+    return;
+  }
   const deployment = $("speech-model");
   deployment.value = deploymentId;
   updateSpeechControls(action);
@@ -437,7 +480,7 @@ function renderFleet() {
       if (active.includes(deployment)) {
         const speech = deployment.engine === speechEngine;
         const button = node("button", speech ? "Try speech model" : "Try model");
-        const speechAction = (actionFilter === "all" ? supported : [actionFilter]).find((key) => speechRoutes(deployment, key).input);
+        const speechAction = (actionFilter === "all" ? ["spoken_reply", ...supported] : [actionFilter]).find((key) => speechRoutes(deployment, key).input);
         button.type = "button";
         if (speech) button.disabled = !speechAction || state.speaking || Boolean(realtime);
         if (speech && speechAction) button.dataset.readySpeech = "";
@@ -543,6 +586,7 @@ function updateSpeechControls(preferredAction) {
   $("speech-hint").textContent = !routes.input ? "Select a Ready deployment and supported action." :
     !routes.canStream && clip ? "This deployment handles single input only." : clip ? "Upload a WAV or record one utterance." : "Enter the text to synthesize.";
   syncSpeechActions();
+  if (nativeVoiceView()) $("playground-lfm-model").disabled = locked || !playgroundVoiceDeployments().length;
 }
 
 function refreshSelectors() {
@@ -556,7 +600,8 @@ function refreshSelectors() {
     .map((deployment) => [deployment.deployment_id, labelOf(deployment)]), "No Ready speech deployments");
   updateChatControls();
   updateLabControls();
-  updateSpeechControls();
+  if (nativeVoiceView()) updatePlaygroundVoice();
+  else updateSpeechControls();
   updateRealtimeControls();
 }
 
@@ -1168,6 +1213,7 @@ $("refresh").addEventListener("click", () => void refresh());
 $("search").addEventListener("input", renderFleet);
 $("state-filter").addEventListener("change", renderFleet);
 $("action-filter").addEventListener("change", renderFleet);
+$("playground-lfm-model").addEventListener("change", updatePlaygroundVoice);
 $("chat-model").addEventListener("change", () => { clearChat(); updateChatControls(); });
 $("clear-chat").addEventListener("click", () => { clearChat(); updateChatControls(); });
 $("sample").addEventListener("click", () => { $("chat-prompt").value = "What is 7 times 6? Reply briefly."; $("chat-prompt").focus(); });

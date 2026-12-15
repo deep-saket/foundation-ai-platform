@@ -12,6 +12,19 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];
+    const starts = [];
+    const transcriptions = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/v1/audio/transcriptions") transcriptions.push(request.url());
+    });
+    page.on("websocket", (socket) => {
+      if (new URL(socket.url()).pathname !== "/v1/audio/realtime") return;
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload !== "string") return;
+        const frame = JSON.parse(payload);
+        if (frame.type === "start") starts.push(frame.capability);
+      });
+    });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(() => {
       window.playedSpeechBuffers = 0;
@@ -55,6 +68,26 @@ async function main() {
       }
       assert.ok(await page.evaluate(() => window.playedSpeechBuffers) > previous, `No non-silent ${capability} playback`);
     }
+    const beforeTranscriptions = transcriptions.length;
+    await page.getByRole("link", { name: /Playground/ }).click();
+    await page.getByRole("link", { name: "LFM native voice" }).click();
+    await page.getByRole("heading", { name: "LFM native voice conversation" }).waitFor();
+    assert.equal(await page.locator("#speech-operation").inputValue(), "spoken_reply");
+    await page.locator("#speech-attachment").setInputFiles(wav);
+    const previous = await page.evaluate(() => window.playedSpeechBuffers);
+    await run.click();
+    await page.locator("#speech-session-status").filter({ hasText: "Session complete." }).waitFor({ timeout: 45000 });
+    assert.equal(starts.at(-1), "spoken_reply");
+    assert.equal(transcriptions.length, beforeTranscriptions);
+    assert.ok(await page.evaluate(() => window.playedSpeechBuffers) > previous, "Playground produced no audible PCM");
+
+    await page.getByRole("link", { name: "Chat model" }).click();
+    await page.locator("#chat-form").waitFor();
+    await page.getByRole("link", { name: /Fleet/ }).click();
+    await action.selectOption("all");
+    await row.getByRole("button", { name: "Try speech model" }).click();
+    await page.waitForURL("**/#playground-voice");
+    assert.equal(await page.locator("#speech-operation").inputValue(), "spoken_reply");
     assert.deepEqual(errors, []);
     console.log("LFM2.5-Audio: deployment filter, transcription, TTS, and spoken reply passed in Chrome.");
   } finally {

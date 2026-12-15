@@ -46,7 +46,18 @@
 
     <section id="playground" aria-labelledby="playground-title" hidden>
       <div class="intro"><p class="eyebrow">Live inference</p><h1 id="playground-title">Playground</h1><p>Chat with a selected deployment and inspect the exact JSON exchanged with the gateway.</p></div>
-      <div class="split">
+      <div class="actions" role="group" aria-label="Playground conversation mode">
+        <a id="playground-chat-mode" href="#playground">Chat model</a>
+        <a id="playground-lfm-mode" href="#playground-voice">LFM native voice</a>
+      </div>
+      <div id="playground-native-voice" hidden>
+        <div class="panel lab"><h2>LFM native voice conversation</h2>
+          <p>Speak a question or upload a WAV to hear the model’s answer. One turn at a time, with no conversation history.</p>
+          <label>Ready LFM deployment<select id="playground-lfm-model" disabled></select></label>
+          <p id="playground-lfm-notice" role="status"></p></div>
+        <div id="playground-voice-workspace"></div>
+      </div>
+      <div id="playground-chat" class="split">
         <div class="panel">
           <div class="panel-head"><h2>Conversation</h2><button id="clear-chat" type="button">New conversation</button></div>
           <div id="conversation" class="conversation" aria-live="polite"></div>
@@ -111,7 +122,7 @@
         <button id="speech-workspace-toggle" type="button" aria-controls="speech-workspace" aria-pressed="true">Single input</button>
         <button id="realtime-workspace-toggle" type="button" aria-controls="realtime-workspace" aria-pressed="false">Streaming input</button>
       </div>
-      <div id="speech-workspace">
+      <div id="speech-single-home"><div id="speech-workspace">
         <div class="panel lab">
           <div class="panel-head"><div><h2>Single input</h2><p>Submit one clip or one text prompt. The console ends the input for you.</p></div></div>
           <form id="speech-form" class="lab-form">
@@ -125,6 +136,7 @@
             <div class="actions"><span id="speech-hint"></span><button id="run-speech" type="submit" class="primary" disabled>Run</button><button id="speech-single-stop" type="button" hidden>Cancel</button></div>
           </form>
         </div>
+      </div>
       </div>
       <div class="panel lab" id="realtime-workspace" hidden>
         <div class="panel-head"><div><h2>Realtime session</h2><p>Connect to a Ready worker to test live audio, transcripts, or turn signals.</p></div></div>
@@ -142,11 +154,12 @@
           <div><button id="realtime-send" type="button" hidden disabled>Send text</button></div>
         </form>
       </div>
-      <div class="panel inspector speech-output">
+      <div id="speech-output-home"><div id="speech-output-panel" class="panel inspector speech-output">
         <h2>Results</h2>
         <div id="speech-result" aria-live="polite"><p class="empty">Run an action to see its results.</p></div>
         <span id="speech-session-status" role="status"></span>
         <details><summary>Response JSON / events</summary><pre id="realtime-events" aria-label="Recent speech events">No response yet.</pre></details>
+      </div>
       </div>
       <div class="panel">
         <div class="panel-head"><div><h2>Candidate catalog</h2><p>Select a Ready model to open its matching test. Undeployed models cannot be selected.</p></div></div>
